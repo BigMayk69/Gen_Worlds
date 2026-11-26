@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Generative Worlds — Prompt-to-3D World Studio</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <!-- Local high-performance vendor Three.js for 100% offline & zero-CDN reliability -->
+  <script src="/vendor/three.min.js"></script>
+  <script src="/vendor/OrbitControls.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">GW</div>
+      <div>
+        <h1>Generative Worlds</h1>
+        <p class="subtitle">Prompt-Engineered Interactive 3D World Studio · SCSE4041</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="provider-pill" class="pill pill-neutral">Checking engine...</span>
+      <button id="btn-snapshot" class="btn btn-secondary" type="button">📸 Capture Render</button>
+      <button id="btn-benchmark" class="btn btn-secondary" type="button">Run Prompt Benchmark</button>
+      <button id="btn-export-json" class="btn btn-secondary" type="button">Export Scene JSON</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Column: Simple Prompt Controls (Mentor Feedback: Keep UX Simple) -->
+    <aside class="panel panel-left">
+      <section class="card">
+        <div class="card-header">
+          <h2>1. Describe Your World</h2>
+          <span class="tag">Natural Language</span>
+        </div>
+        <label class="field-label" for="prompt-input">What world would you like to create?</label>
+        <textarea id="prompt-input" rows="4" placeholder="e.g., Construct a 3D world that is placed in a medieval village in peace. There should be stone houses, wooden bridge, trees, river, mountains in the back, and a clear day sky.">Construct a 3D world that is placed in a medieval village in peace. There should be stone houses, wooden bridge, trees, river, mountains in the back, and a clear day sky.</textarea>
+
+        <div class="controls-row">
+          <div class="control-group">
+            <label class="field-label" for="mode-select">Prompt Strategy</label>
+            <select id="mode-select">
+              <option value="v2_cot_rag" selected>v2 · CoT + RAG + Critic (Recommended)</option>
+              <option value="v1_structured">v1 · Few-Shot Structured JSON</option>
+              <option value="v0_baseline">v0 · Naive Baseline (Zero-Shot)</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label class="field-label" for="provider-select">Model Provider</label>
+            <select id="provider-select">
+              <option value="auto" selected>Auto (Live LLM / Offline)</option>
+              <option value="gemini">Gemini API</option>
+              <option value="ollama">Ollama (Llama / Mistral)</option>
+              <option value="deterministic">Deterministic RAG Compiler</option>
+            </select>
+          </div>
+        </div>
+
+        <button id="btn-generate" class="btn btn-primary btn-full" type="button">
+          Generate Interactive 3D World
+        </button>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>2. Refine Existing World</h2>
+          <span class="tag">v3 Iterative</span>
+        </div>
+        <input id="refine-input" type="text" placeholder="e.g., Add a castle tower, 2 lanterns, and golden sunset sky" />
+        <button id="btn-refine" class="btn btn-secondary btn-full" type="button">
+          Apply Refinement
+        </button>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>3. Add Animated Entity</h2>
+          <span class="tag">Nav &amp; Physics</span>
+        </div>
+        <div class="controls-row">
+          <div class="control-group">
+            <label class="field-label" for="entity-type-select">Entity Type</label>
+            <select id="entity-type-select">
+              <option value="villager" selected>🚶 Villager (Waypoint Nav &amp; Idle)</option>
+              <option value="knight">🛡️ Royal Guard (Patrol Kinematics)</option>
+              <option value="dog">🐕 Pet Dog (4-Leg Trot &amp; Sniff)</option>
+              <option value="seagull">🕊️ Seagull (Thermal Flap-Glide)</option>
+              <option value="dolphin">🐬 Dolphin (Ballistic Parabolic Leap)</option>
+              <option value="sailboat">⛵ Sailboat (Wave Buoyancy &amp; Pitch)</option>
+              <option value="airship">🛸 Airship (Buoyancy &amp; Wind Drift)</option>
+              <option value="campfire">🔥 Campfire (Dynamic Flame)</option>
+              <option value="palm_tree">🌴 Palm Tree (Wind Sway)</option>
+              <option value="lantern">🏮 Lantern (PBR Glow)</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label class="field-label" for="entity-count-select">Quantity</label>
+            <select id="entity-count-select">
+              <option value="1" selected>1 Entity</option>
+              <option value="2">2 Entities</option>
+              <option value="3">3 Entities</option>
+              <option value="5">5 Entities</option>
+            </select>
+          </div>
+        </div>
+        <button id="btn-spawn-entity" class="btn btn-secondary btn-full" type="button">
+          ➕ Spawn Animated Entity
+        </button>
+        <button id="btn-click-place" class="btn btn-secondary btn-full" type="button" style="font-size: 11px;">
+          📍 Click-to-Place Mode: Off
+        </button>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Quick World Presets</h2>
+          <span class="tag">Click to Load</span>
+        </div>
+        <div id="preset-chips" class="preset-chips"></div>
+      </section>
+    </aside>
+
+    <!-- Center Column: Interactive 3D Viewport -->
+    <section class="viewport-shell">
+      <div id="viewport-container" class="viewport-container">
+        <canvas id="fallback-canvas" class="fallback-canvas hidden"></canvas>
+      </div>
+
+      <div class="hud-top">
+        <div class="hud-badge">
+          <strong id="world-title">Medieval Village</strong>
+          <span id="world-meta">Ready · Click Generate or drag to explore</span>
+        </div>
+        <div class="hud-controls">
+          <button id="btn-view-shore" class="hud-btn" type="button">Shoreline</button>
+          <button id="btn-view-aerial" class="hud-btn" type="button">Aerial</button>
+          <button id="btn-reset-cam" class="hud-btn" type="button">Reset</button>
+          <button id="btn-toggle-spin" class="hud-btn" type="button">Cinematic Orbit: Off</button>
+        </div>
+      </div>
+
+      <div class="hud-bottom">
+        <span>Drag: Orbit · Scroll: Zoom · W/A/S/D or Arrows: Walk/Fly · Right-Drag: Pan</span>
+        <span id="renderer-badge">WebGL 3D</span>
+      </div>
+    </section>
+
+    <!-- Right Column: Prompt Correspondence, RAG & Observability -->
+    <aside class="panel panel-right">
+      <div class="tabs">
+        <button class="tab active" data-tab="correspondence" type="button">Correspondence</button>
+        <button class="tab" data-tab="rag" type="button">RAG &amp; CoT</button>
+        <button class="tab" data-tab="json" type="button">Scene JSON</button>
+      </div>
+
+      <div id="tab-correspondence" class="tab-pane active">
+        <div class="metrics-grid">
+          <div class="metric-box">
+            <span class="metric-label">Prompt Fidelity</span>
+            <strong id="metric-fidelity" class="metric-value">--</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">Spatial Coherence</span>
+            <strong id="metric-coherence" class="metric-value">--</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">Entities Spawned</span>
+            <strong id="metric-entities" class="metric-value">--</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">Latency</span>
+            <strong id="metric-latency" class="metric-value">--</strong>
+          </div>
+        </div>
+
+        <div class="section-block">
+          <h3>Prompt-to-World Checklist</h3>
+          <p class="muted">Verifies every requested item is rendered in the 3D scene.</p>
+          <ul id="correspondence-list" class="check-list"></ul>
+        </div>
+
+        <div class="section-block">
+          <h3>Spatial Critic Repairs</h3>
+          <ul id="repairs-list" class="simple-list"></ul>
+        </div>
+      </div>
+
+      <div id="tab-rag" class="tab-pane">
+        <div class="section-block">
+          <h3>Chain-of-Thought Reasoning</h3>
+          <ul id="reasoning-list" class="simple-list"></ul>
+        </div>
+        <div class="section-block">
+          <h3>Retrieved RAG Knowledge Chunks</h3>
+          <div id="rag-list" class="rag-list"></div>
+        </div>
+        <div class="section-block">
+          <h3>Compiled Prompt Sent to Model</h3>
+          <pre id="compiled-prompt-pre" class="code-box"></pre>
+        </div>
+      </div>
+
+      <div id="tab-json" class="tab-pane">
+        <div class="section-block">
+          <h3>Validated Scene Graph JSON</h3>
+          <pre id="scene-json-pre" class="code-box"></pre>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Benchmark Modal -->
+  <div id="benchmark-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Prompt Engineering Ablation Benchmark (10 Worlds)</h2>
+        <button id="btn-close-modal" class="hud-btn" type="button">Close</button>
+      </div>
+      <div id="benchmark-body" class="modal-body">
+        <p class="muted">Running benchmark across v0 Baseline, v1 Structured, and v2 CoT+RAG...</p>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

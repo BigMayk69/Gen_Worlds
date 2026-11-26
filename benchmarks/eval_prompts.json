@@ -1,0 +1,62 @@
+[
+  {
+    "id": "P01_M1_Baseline",
+    "category": "Medieval",
+    "prompt": "Construct a 3D world that is placed in a medieval village in peace. There should be stone houses, wooden bridge, trees, river, mountains in the back, and a clear day sky."
+  },
+  {
+    "id": "P02_Cyberpunk",
+    "category": "Sci-Fi",
+    "prompt": "A rainy cyberpunk neon city at night with 4 skyscrapers, holographic billboards, cyber noodle stalls, street lamps, and a neon skywalk bridge over a canal."
+  },
+  {
+    "id": "P03_Enchanted",
+    "category": "Fantasy",
+    "prompt": "An enchanted bioluminescent forest at twilight with glowing crystals, giant mushrooms, willow trees, a cozy cottage, a wooden bridge over a stream, and lanterns."
+  },
+  {
+    "id": "P04_Desert",
+    "category": "Adventure",
+    "prompt": "A desert oasis at golden sunset featuring two sandstone ruins, a tall pyramid in the back, palm trees, a market stall, and a clear pond."
+  },
+  {
+    "id": "P05_Arctic",
+    "category": "Survival",
+    "prompt": "A frozen alpine valley with snow mountains in the back, 3 wooden cabins, pine trees, a campfire, and a wooden bridge crossing a frozen river."
+  },
+  {
+    "id": "P06_Volcanic",
+    "category": "Action",
+    "prompt": "A dark volcanic citadel with an obsidian tower, ancient ruins, stone bridge over a lava river, and jagged mountains under ember dusk."
+  },
+  {
+    "id": "P07_Harbor",
+    "category": "Maritime",
+    "prompt": "A peaceful coastal harbor on a clear day with a stone lighthouse, wooden dock, two sailboats on the ocean bay, cottages, and palm trees."
+  },
+  {
+    "id": "P08_SkyIslands",
+    "category": "Fantasy",
+    "prompt": "Floating sky islands at celestial dawn with an ancient temple ruin, windmill, glowing crystals, oak trees, and a wooden bridge over a pond."
+  },
+  {
+    "id": "P09_CastleKeep",
+    "category": "Medieval",
+    "prompt": "A medieval kingdom overlook with a stone castle tower, 3 cottages, a windmill, market stalls, oak trees, and a stone bridge over a river."
+  },
+  {
+    "id": "P10_Minimal",
+    "category": "Minimal",
+    "prompt": "A peaceful forest clearing with a campfire, pine trees, and a wooden cabin under twilight aurora."
+  },
+  {
+    "id": "P11_BeachSunset",
+    "category": "Tropical",
+    "prompt": "Construct a 3D world that is set on a beach at sunset with small huts, palm trees, a bonfire, and sailboats on the ocean."
+  },
+  {
+    "id": "P12_UltimateKingdom",
+    "category": "Showcase",
+    "prompt": "Construct a vibrant coastal kingdom at golden sunset with stone houses, cottages, a castle tower, a lighthouse, a wooden dock with sailboats on the water, a wooden bridge, a windmill, oak trees, palm trees, market stalls, campfires, path lanterns, 3 villagers walking, 2 armored knights on patrol, a dog, seagulls flying in the sky, dolphins swimming in the water, a steampunk airship overhead, and mountains in the back."
+  }
+]

@@ -1,0 +1,5 @@
+# Core runtime uses Python 3.13 standard library + optional packages below.
+# All packages below are pre-installed or optional for enhanced TF-IDF RAG & benchmark charts.
+scikit-learn>=1.5.0
+numpy>=1.26.0
+matplotlib>=3.8.0

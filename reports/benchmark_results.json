@@ -1,0 +1,426 @@
+{
+  "strategies": {
+    "v0_baseline": {
+      "num_cases": 12,
+      "schema_validity_rate": 0.0,
+      "avg_fidelity_score": 0.242,
+      "avg_spatial_coherence": 0.925,
+      "avg_entity_count": 2.0,
+      "avg_latency_ms": 3.57
+    },
+    "v1_structured": {
+      "num_cases": 12,
+      "schema_validity_rate": 1.0,
+      "avg_fidelity_score": 0.784,
+      "avg_spatial_coherence": 0.283,
+      "avg_entity_count": 9.42,
+      "avg_latency_ms": 4.65
+    },
+    "v2_cot_rag": {
+      "num_cases": 12,
+      "schema_validity_rate": 1.0,
+      "avg_fidelity_score": 1.0,
+      "avg_spatial_coherence": 0.925,
+      "avg_entity_count": 20.75,
+      "avg_latency_ms": 6.23
+    }
+  },
+  "cases": [
+    {
+      "id": "P01_M1_Baseline",
+      "category": "Medieval",
+      "strategy": "v0_baseline",
+      "json_schema_valid": false,
+      "fidelity_score": 0.5,
+      "coherence_score": 0.82,
+      "entities": 2,
+      "repairs": 0,
+      "latency_ms": 15.62
+    },
+    {
+      "id": "P02_Cyberpunk",
+      "category": "Sci-Fi",
+      "strategy": "v0_baseline",
+      "json_schema_valid": false,
+      "fidelity_score": 0.111,
+      "coherence_score": 0.82,
+      "entities": 2,
+      "repairs": 0,
+      "latency_ms": 2.68
+    },
+    {
+      "id": "P03_Enchanted",
+      "category": "Fantasy",
+      "strategy": "v0_baseline",
+      "json_schema_valid": false,
+      "fidelity_score": 0.222,
+      "coherence_score": 1.0,
+      "entities": 2,
+      "repairs": 0,
+      "latency_ms": 2.53
+    },
+    {
+      "id": "P04_Desert",
+      "category": "Adventure",
+      "strategy": "v0_baseline",
+      "json_schema_valid": false,
+      "fidelity_score": 0.286,
+      "coherence_score": 0.82,
+      "entities": 2,
+      "repairs": 0,
+      "latency_ms": 2.13
+    },
+    {
+      "id": "P05_Arctic",
+      "category": "Survival",
+      "strategy": "v0_baseline",
+      "json_schema_valid": false,
+      "fidelity_score": 0.25,
+      "coherence_score": 1.0,
+      "entities": 2,
+      "repairs": 0,
+      "latency_ms": 2.23
+    },
+    {
+      "id": "P06_Volcanic",
+      "category": "Action",
+      "strategy": "v0_baseline",
+      "json_schema_valid": false,
+      "fidelity_score": 0.125,
+      "coherence_score": 0.82,
+      "entities": 2,
+      "repairs": 0,
+      "latency_ms": 2.03
+    },
+    {
+      "id": "P07_Harbor",
+      "category": "Maritime",
+      "strategy": "v0_baseline",
+      "json_schema_valid": false,
+      "fidelity_score": 0.375,
+      "coherence_score": 1.0,
+      "entities": 2,
+      "repairs": 0,
+      "latency_ms": 2.11
+    },
+    {
+      "id": "P08_SkyIslands",
+      "category": "Fantasy",
+      "strategy": "v0_baseline",
+      "json_schema_valid": false,
+      "fidelity_score": 0.333,
+      "coherence_score": 1.0,
+      "entities": 2,
+      "repairs": 0,
+      "latency_ms": 2.06
+    },
+    {
+      "id": "P09_CastleKeep",
+      "category": "Medieval",
+      "strategy": "v0_baseline",
+      "json_schema_valid": false,
+      "fidelity_score": 0.125,
+      "coherence_score": 1.0,
+      "entities": 2,
+      "repairs": 0,
+      "latency_ms": 2.38
+    },
+    {
+      "id": "P10_Minimal",
+      "category": "Minimal",
+      "strategy": "v0_baseline",
+      "json_schema_valid": false,
+      "fidelity_score": 0.2,
+      "coherence_score": 1.0,
+      "entities": 2,
+      "repairs": 0,
+      "latency_ms": 1.61
+    },
+    {
+      "id": "P11_BeachSunset",
+      "category": "Tropical",
+      "strategy": "v0_baseline",
+      "json_schema_valid": false,
+      "fidelity_score": 0.286,
+      "coherence_score": 0.82,
+      "entities": 2,
+      "repairs": 0,
+      "latency_ms": 1.92
+    },
+    {
+      "id": "P12_UltimateKingdom",
+      "category": "Showcase",
+      "strategy": "v0_baseline",
+      "json_schema_valid": false,
+      "fidelity_score": 0.095,
+      "coherence_score": 1.0,
+      "entities": 2,
+      "repairs": 0,
+      "latency_ms": 5.51
+    },
+    {
+      "id": "P01_M1_Baseline",
+      "category": "Medieval",
+      "strategy": "v1_structured",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 0.0,
+      "entities": 9,
+      "repairs": 0,
+      "latency_ms": 5.46
+    },
+    {
+      "id": "P02_Cyberpunk",
+      "category": "Sci-Fi",
+      "strategy": "v1_structured",
+      "json_schema_valid": true,
+      "fidelity_score": 0.778,
+      "coherence_score": 0.0,
+      "entities": 9,
+      "repairs": 0,
+      "latency_ms": 4.45
+    },
+    {
+      "id": "P03_Enchanted",
+      "category": "Fantasy",
+      "strategy": "v1_structured",
+      "json_schema_valid": true,
+      "fidelity_score": 0.667,
+      "coherence_score": 0.1,
+      "entities": 13,
+      "repairs": 0,
+      "latency_ms": 4.66
+    },
+    {
+      "id": "P04_Desert",
+      "category": "Adventure",
+      "strategy": "v1_structured",
+      "json_schema_valid": true,
+      "fidelity_score": 0.857,
+      "coherence_score": 0.46,
+      "entities": 8,
+      "repairs": 0,
+      "latency_ms": 4.1
+    },
+    {
+      "id": "P05_Arctic",
+      "category": "Survival",
+      "strategy": "v1_structured",
+      "json_schema_valid": true,
+      "fidelity_score": 0.875,
+      "coherence_score": 0.28,
+      "entities": 9,
+      "repairs": 0,
+      "latency_ms": 4.05
+    },
+    {
+      "id": "P06_Volcanic",
+      "category": "Action",
+      "strategy": "v1_structured",
+      "json_schema_valid": true,
+      "fidelity_score": 0.875,
+      "coherence_score": 0.46,
+      "entities": 4,
+      "repairs": 0,
+      "latency_ms": 3.76
+    },
+    {
+      "id": "P07_Harbor",
+      "category": "Maritime",
+      "strategy": "v1_structured",
+      "json_schema_valid": true,
+      "fidelity_score": 0.75,
+      "coherence_score": 0.0,
+      "entities": 11,
+      "repairs": 0,
+      "latency_ms": 4.12
+    },
+    {
+      "id": "P08_SkyIslands",
+      "category": "Fantasy",
+      "strategy": "v1_structured",
+      "json_schema_valid": true,
+      "fidelity_score": 0.833,
+      "coherence_score": 0.64,
+      "entities": 10,
+      "repairs": 0,
+      "latency_ms": 3.98
+    },
+    {
+      "id": "P09_CastleKeep",
+      "category": "Medieval",
+      "strategy": "v1_structured",
+      "json_schema_valid": true,
+      "fidelity_score": 0.625,
+      "coherence_score": 0.46,
+      "entities": 9,
+      "repairs": 0,
+      "latency_ms": 3.96
+    },
+    {
+      "id": "P10_Minimal",
+      "category": "Minimal",
+      "strategy": "v1_structured",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 1.0,
+      "entities": 10,
+      "repairs": 0,
+      "latency_ms": 3.15
+    },
+    {
+      "id": "P11_BeachSunset",
+      "category": "Tropical",
+      "strategy": "v1_structured",
+      "json_schema_valid": true,
+      "fidelity_score": 0.857,
+      "coherence_score": 0.0,
+      "entities": 11,
+      "repairs": 0,
+      "latency_ms": 3.66
+    },
+    {
+      "id": "P12_UltimateKingdom",
+      "category": "Showcase",
+      "strategy": "v1_structured",
+      "json_schema_valid": true,
+      "fidelity_score": 0.286,
+      "coherence_score": 0.0,
+      "entities": 10,
+      "repairs": 0,
+      "latency_ms": 10.46
+    },
+    {
+      "id": "P01_M1_Baseline",
+      "category": "Medieval",
+      "strategy": "v2_cot_rag",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 1.0,
+      "entities": 17,
+      "repairs": 0,
+      "latency_ms": 8.07
+    },
+    {
+      "id": "P02_Cyberpunk",
+      "category": "Sci-Fi",
+      "strategy": "v2_cot_rag",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 1.0,
+      "entities": 14,
+      "repairs": 0,
+      "latency_ms": 5.64
+    },
+    {
+      "id": "P03_Enchanted",
+      "category": "Fantasy",
+      "strategy": "v2_cot_rag",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 1.0,
+      "entities": 29,
+      "repairs": 0,
+      "latency_ms": 6.1
+    },
+    {
+      "id": "P04_Desert",
+      "category": "Adventure",
+      "strategy": "v2_cot_rag",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 1.0,
+      "entities": 17,
+      "repairs": 0,
+      "latency_ms": 5.27
+    },
+    {
+      "id": "P05_Arctic",
+      "category": "Survival",
+      "strategy": "v2_cot_rag",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 1.0,
+      "entities": 22,
+      "repairs": 0,
+      "latency_ms": 5.31
+    },
+    {
+      "id": "P06_Volcanic",
+      "category": "Action",
+      "strategy": "v2_cot_rag",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 0.82,
+      "entities": 6,
+      "repairs": 0,
+      "latency_ms": 4.81
+    },
+    {
+      "id": "P07_Harbor",
+      "category": "Maritime",
+      "strategy": "v2_cot_rag",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 0.82,
+      "entities": 27,
+      "repairs": 0,
+      "latency_ms": 5.58
+    },
+    {
+      "id": "P08_SkyIslands",
+      "category": "Fantasy",
+      "strategy": "v2_cot_rag",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 1.0,
+      "entities": 13,
+      "repairs": 0,
+      "latency_ms": 5.23
+    },
+    {
+      "id": "P09_CastleKeep",
+      "category": "Medieval",
+      "strategy": "v2_cot_rag",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 0.82,
+      "entities": 18,
+      "repairs": 0,
+      "latency_ms": 5.36
+    },
+    {
+      "id": "P10_Minimal",
+      "category": "Minimal",
+      "strategy": "v2_cot_rag",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 1.0,
+      "entities": 16,
+      "repairs": 0,
+      "latency_ms": 4.38
+    },
+    {
+      "id": "P11_BeachSunset",
+      "category": "Tropical",
+      "strategy": "v2_cot_rag",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 1.0,
+      "entities": 24,
+      "repairs": 0,
+      "latency_ms": 5.04
+    },
+    {
+      "id": "P12_UltimateKingdom",
+      "category": "Showcase",
+      "strategy": "v2_cot_rag",
+      "json_schema_valid": true,
+      "fidelity_score": 1.0,
+      "coherence_score": 0.64,
+      "entities": 46,
+      "repairs": 0,
+      "latency_ms": 13.92
+    }
+  ]
+}

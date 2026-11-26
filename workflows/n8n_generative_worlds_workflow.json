@@ -1,0 +1,98 @@
+{
+  "name": "Generative Worlds — No-Code Prompt Pipeline (SCSE4041)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "generative-worlds/compile",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node_webhook_in",
+      "name": "Webhook: User World Prompt",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/api/generate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"prompt\": $json.body.prompt, \"mode\": \"v2_cot_rag\", \"provider\": \"gemini\" } }}",
+        "options": {}
+      },
+      "id": "node_rag_compile",
+      "name": "RAG + Spatial Prompt Compiler",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.schema_errors.length }}",
+              "operation": "equal",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "node_validate_schema",
+      "name": "IF Schema Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [740, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "node_respond_ok",
+      "name": "Respond Scene Graph JSON",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1000, 220]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"error\": \"Schema validation failed\", \"details\": $json.schema_errors } }}",
+        "options": {
+          "responseCode": 422
+        }
+      },
+      "id": "node_respond_err",
+      "name": "Respond Validation Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1000, 390]
+    }
+  ],
+  "connections": {
+    "Webhook: User World Prompt": {
+      "main": [[{"node": "RAG + Spatial Prompt Compiler", "type": "main", "index": 0}]]
+    },
+    "RAG + Spatial Prompt Compiler": {
+      "main": [[{"node": "IF Schema Valid", "type": "main", "index": 0}]]
+    },
+    "IF Schema Valid": {
+      "main": [
+        [{"node": "Respond Scene Graph JSON", "type": "main", "index": 0}],
+        [{"node": "Respond Validation Error", "type": "main", "index": 0}]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "description": "Importable n8n workflow connecting user text prompts to the RAG-grounded Generative Worlds Scene Compiler."
+  }
+}

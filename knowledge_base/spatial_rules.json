@@ -1,0 +1,38 @@
+[
+  {
+    "id": "rule_water_bridge",
+    "category": "infrastructure",
+    "title": "Bridge-to-Water Alignment",
+    "rule": "Whenever a bridge (wooden_bridge, stone_bridge, bridge_metal) and a river or canal are both present, the bridge MUST be centered directly over the water channel axis and oriented perpendicular to the river flow so players can walk from one bank to the other."
+  },
+  {
+    "id": "rule_dry_buildings",
+    "category": "collision",
+    "title": "Dry Ground Building Placement",
+    "rule": "Buildings (stone_house, cottage, wooden_cabin, castle_tower, neon_skyscraper, windmill) must never overlap water bodies (rivers, lakes, oasis ponds, ocean bays). Maintain at least 4.5 units of clearance from water edges and respect each asset's footprint_radius so structures never clip into each other."
+  },
+  {
+    "id": "rule_background_mountains",
+    "category": "composition",
+    "title": "Background Mountain Framing",
+    "rule": "When mountains or hills are requested (e.g., 'mountains in the back'), place a continuous procedural mountain ridge along the rear/perimeter horizon (z <= -55 or perimeter radius >= 65) rather than blocking the central play area."
+  },
+  {
+    "id": "rule_atmosphere_match",
+    "category": "lighting",
+    "title": "Sky and Mood Synchronization",
+    "rule": "Time-of-day and mood cues in the prompt ('peaceful clear day', 'neon night', 'golden sunset', 'stormy', 'twilight') must deterministically control sky dome colors, directional sun/moon intensity, fog density, and ambient particle systems."
+  },
+  {
+    "id": "rule_prompt_fidelity",
+    "category": "correspondence",
+    "title": "1-to-1 Prompt Element Correspondence",
+    "rule": "Every explicit noun phrase in the user's prompt (buildings, bridges, trees, rivers, mountains, sky, props) must map to at least one verifiable object or environment feature in the generated Scene Graph, with explicit traceability reported back to the user."
+  },
+  {
+    "id": "rule_player_spawn",
+    "category": "navigation",
+    "title": "Safe Player Spawn Point",
+    "rule": "Place the player's starting camera/avatar at an unobstructed vantage point on dry terrain (typically near the central path facing the primary landmark and bridge) so the entire requested world is immediately legible on load."
+  }
+]

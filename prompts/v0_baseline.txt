@@ -1,0 +1,4 @@
+Construct a 3D world based on the user's description:
+"{user_prompt}"
+
+Describe the generated 3D world, its objects, layout, and atmosphere.
