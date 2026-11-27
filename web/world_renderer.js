@@ -211,6 +211,23 @@ export class WorldRenderer {
     this.keys = new Set();
     this.useFallback = false;
     this.fallbackState = { angle: 0.65, dragging: false, lastX: 0 };
+
+    // Sandbox / Objective Builder state
+    this.sandboxOverlayGroup = null;
+    this.selectionRing = null;
+    this.waypointOverlayGroup = null;
+    this.selectedNpcId = null;
+    this.draftWaypoints = [];
+    this.showPaths = true;
+    this.simPaused = false;
+    this.simElapsed = 0;
+
+    // Solid Object & Water Physics state
+    this.colliders = [];
+    this.walkableSurfaces = [];
+    this.playerPhysics = true;
+    this.physicsGrounded = true;
+    this.physicsStatus = "Solid Physics Active";
   }
 
   async init() {
@@ -300,24 +317,50 @@ export class WorldRenderer {
     this.worldGroup = new THREE.Group();
     this.scene.add(this.worldGroup);
 
+    this.sandboxOverlayGroup = new THREE.Group();
+    this.scene.add(this.sandboxOverlayGroup);
+    const ringGeo = new THREE.RingGeometry(0.95, 1.38, 32);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    this.selectionRing = new THREE.Mesh(ringGeo, ringMat);
+    this.selectionRing.rotation.x = -Math.PI / 2;
+    this.selectionRing.visible = false;
+    this.sandboxOverlayGroup.add(this.selectionRing);
+    this.waypointOverlayGroup = new THREE.Group();
+    this.sandboxOverlayGroup.add(this.waypointOverlayGroup);
+
     const clock = new THREE.Clock();
     const animate = () => {
       requestAnimationFrame(animate);
-      const dt = Math.min(clock.getDelta(), 0.06);
-      const elapsed = clock.getElapsedTime();
+      const realDt = Math.min(clock.getDelta(), 0.06);
+      const realElapsed = clock.getElapsedTime();
+      const dt = this.simPaused ? 0 : realDt;
+      if (!this.simPaused) {
+        this.simElapsed += dt;
+      }
+      const elapsed = this.simElapsed;
 
-      this._handleKeyboardMove(dt);
+      this._handleKeyboardMove(realDt);
       if (this.controls) {
         this.controls.autoRotate = this.autoSpin;
         this.controls.autoRotateSpeed = 0.7;
         this.controls.update();
       }
+      if (this.playerPhysics) {
+        this._enforceCameraPhysics();
+      }
 
-      if (this.waterUniforms) {
+      if (this.waterUniforms && !this.simPaused) {
         this.waterUniforms.uTime.value = elapsed;
       }
 
-      for (const item of this.animatedItems) {
+      if (!this.simPaused) {
+        for (const item of this.animatedItems) {
         if (item.kind === "spin") item.mesh.rotation.z += dt * 1.15;
         if (item.kind === "beacon") item.mesh.rotation.y += dt * 1.35;
         if (item.kind === "bob") {
@@ -338,19 +381,109 @@ export class WorldRenderer {
           item.mesh.scale.set(s, s, s);
         }
 
-        // --- UPGRADED REALISTIC CHARACTER PHYSICS & WAYPOINT STEERING ---
+        // --- UPGRADED REALISTIC CHARACTER PHYSICS & OBJECTIVE STEERING ---
         if (item.kind === "character_nav") {
-          const target = item.waypoints[item.currentWp] || { x: item.x, z: item.z };
+          const obj = item.objective || { type: "wander", speed: 1.0, loop: true };
+          const objType = obj.type || "wander";
+          const speedMult = obj.speed || 1.0;
+          const activeSpeed = item.walkSpeed * speedMult;
+
+          let target = item.waypoints[item.currentWp] || { x: item.x, z: item.z };
+          let arrivalDist = 1.35;
+          let shouldMove = true;
+
+          if (objType === "follow_npc" && obj.target_id) {
+            const leader = this._resolveEntityLivePos(obj.target_id);
+            if (leader) {
+              const lHead = leader.heading || 0;
+              const trailX = leader.x - Math.sin(lHead) * 3.0;
+              const trailZ = leader.z - Math.cos(lHead) * 3.0;
+              target = { x: trailX, z: trailZ };
+              const distToLeader = Math.hypot(trailX - item.x, trailZ - item.z);
+              if (distToLeader > 1.8) {
+                item.state = "FOLLOW";
+                shouldMove = true;
+              } else {
+                item.state = "HOLD";
+                shouldMove = false;
+                // Face leader gently
+                const faceAngle = Math.atan2(leader.x - item.x, leader.z - item.z);
+                let fDiff = (faceAngle - item.heading) % (Math.PI * 2);
+                if (fDiff > Math.PI) fDiff -= Math.PI * 2;
+                if (fDiff < -Math.PI) fDiff += Math.PI * 2;
+                item.heading += Math.sign(fDiff) * Math.min(Math.abs(fDiff), item.turnSpeed * dt);
+              }
+            }
+          } else if (objType === "gather_resource" && obj.target_id) {
+            const srcPos = this._resolveEntityLivePos(obj.target_id);
+            const dstPos = this._resolveEntityLivePos(obj.secondary_id || obj.target_id);
+            const activeGoal = item.gatherPhase === 0 ? srcPos : dstPos;
+            if (activeGoal) {
+              target = { x: activeGoal.x, z: activeGoal.z };
+              arrivalDist = 2.4;
+            }
+          } else if (objType === "guard_asset" && obj.target_id && item.waypoints.length === 0) {
+            const gPos = this._resolveEntityLivePos(obj.target_id);
+            if (gPos) {
+              item.waypoints = this._buildGuardWaypoints(gPos.x, gPos.z, 5.5);
+              item.currentWp = 0;
+              target = item.waypoints[0];
+            }
+          }
+
           const dx = target.x - item.x;
           const dz = target.z - item.z;
           const dist = Math.hypot(dx, dz);
 
-          if (item.state === "WALK") {
-            if (dist < 1.35) {
-              // Arrived at waypoint -> pause to rest, breathe, glance or sniff
-              item.state = item.entityType === "dog" ? "SNIFF" : "IDLE";
-              item.stateTimer = item.entityType === "dog" ? (2.2 + Math.random() * 2.5) : (2.5 + Math.random() * 3.2);
-              item.currentWp = (item.currentWp + 1) % item.waypoints.length;
+          if (objType === "follow_npc") {
+            if (shouldMove && dist > 0.4) {
+              const targetHeading = Math.atan2(dx, dz);
+              let diff = (targetHeading - item.heading) % (Math.PI * 2);
+              if (diff > Math.PI) diff -= Math.PI * 2;
+              if (diff < -Math.PI) diff += Math.PI * 2;
+              item.heading += Math.sign(diff) * Math.min(Math.abs(diff), item.turnSpeed * 1.2 * dt);
+
+              const catchUpBoost = dist > 9.0 ? 1.35 : 1.05;
+              const currentSpeed = activeSpeed * catchUpBoost * Math.max(0.4, Math.cos(diff));
+              const candX = item.x + Math.sin(item.heading) * currentSpeed * dt;
+              const candZ = item.z + Math.cos(item.heading) * currentSpeed * dt;
+              const stepped = this._stepNpcPosition(item, candX, candZ, currentSpeed * dt);
+              item.x = stepped.x;
+              item.z = stepped.z;
+              item.walkCycle += dt * (item.entityType === "dog" ? 11.5 : item.entityType === "knight" ? 6.2 : 7.2) * (currentSpeed / item.walkSpeed);
+            }
+          } else if (item.state === "WALK" || item.state === "FOLLOW") {
+            if (dist < arrivalDist) {
+              if (objType === "go_to") {
+                item.state = "HOLD";
+                item.stateTimer = 999999;
+              } else if (objType === "gather_resource") {
+                item.state = item.gatherPhase === 0 ? "GATHER" : "DELIVER";
+                item.stateTimer = item.gatherPhase === 0 ? 2.2 : 1.8;
+                item.gatherPhase = item.gatherPhase === 0 ? 1 : 0;
+              } else if (objType === "guard_asset") {
+                item.state = "GUARD";
+                item.stateTimer = 2.0 + Math.random() * 1.6;
+                item.currentWp = (item.currentWp + 1) % Math.max(1, item.waypoints.length);
+              } else if (objType === "patrol_route") {
+                item.state = "PATROL";
+                item.stateTimer = 1.1;
+                if (item.waypoints.length > 1) {
+                  if (obj.loop === false) {
+                    const nextIdx = item.currentWp + (item.patrolDir || 1);
+                    if (nextIdx >= item.waypoints.length || nextIdx < 0) {
+                      item.patrolDir = -(item.patrolDir || 1);
+                    }
+                    item.currentWp = Math.max(0, Math.min(item.waypoints.length - 1, item.currentWp + (item.patrolDir || 1)));
+                  } else {
+                    item.currentWp = (item.currentWp + 1) % item.waypoints.length;
+                  }
+                }
+              } else {
+                item.state = item.entityType === "dog" ? "SNIFF" : "IDLE";
+                item.stateTimer = item.entityType === "dog" ? (2.2 + Math.random() * 2.5) : (2.5 + Math.random() * 3.2);
+                item.currentWp = (item.currentWp + 1) % Math.max(1, item.waypoints.length);
+              }
             } else {
               // Smooth angular steering towards target waypoint
               const targetHeading = Math.atan2(dx, dz);
@@ -361,27 +494,33 @@ export class WorldRenderer {
 
               // Decelerate slightly during sharp turns
               const speedFactor = Math.max(0.35, Math.cos(diff));
-              const currentSpeed = item.walkSpeed * speedFactor;
-              item.x += Math.sin(item.heading) * currentSpeed * dt;
-              item.z += Math.cos(item.heading) * currentSpeed * dt;
+              const currentSpeed = activeSpeed * speedFactor;
+              const candX = item.x + Math.sin(item.heading) * currentSpeed * dt;
+              const candZ = item.z + Math.cos(item.heading) * currentSpeed * dt;
+              const stepped = this._stepNpcPosition(item, candX, candZ, currentSpeed * dt);
+              item.x = stepped.x;
+              item.z = stepped.z;
+              if (stepped.blocked && objType === "wander" && item.waypoints.length > 1) {
+                item.currentWp = (item.currentWp + 1) % item.waypoints.length;
+              }
 
               // Stride accumulator synchronized with speed (zero foot sliding)
               item.walkCycle += dt * (item.entityType === "dog" ? 11.5 : item.entityType === "knight" ? 6.2 : 7.2) * (currentSpeed / item.walkSpeed);
             }
-          } else {
-            // IDLE or SNIFF state
+          } else if (item.state !== "HOLD") {
+            // IDLE / SNIFF / GUARD / PATROL / GATHER / DELIVER timer
             item.stateTimer -= dt;
             if (item.stateTimer <= 0) {
               item.state = "WALK";
             }
           }
 
-          // Ground clamping & slope pitch adaptation
-          const groundY = this._terrainHeight(item.x, item.z, this.currentSceneData);
+          // Ground / bridge deck clamping & slope pitch adaptation
+          const groundY = this._getWalkableSurfaceHeight(item.x, item.z, this.currentSceneData);
           const fwdX = Math.sin(item.heading) * 0.55;
           const fwdZ = Math.cos(item.heading) * 0.55;
-          const hFront = this._terrainHeight(item.x + fwdX, item.z + fwdZ, this.currentSceneData);
-          const hBack = this._terrainHeight(item.x - fwdX, item.z - fwdZ, this.currentSceneData);
+          const hFront = this._getWalkableSurfaceHeight(item.x + fwdX, item.z + fwdZ, this.currentSceneData);
+          const hBack = this._getWalkableSurfaceHeight(item.x - fwdX, item.z - fwdZ, this.currentSceneData);
           const slopePitch = Math.max(-0.32, Math.min(0.32, (hBack - hFront) * 0.65));
 
           item.mesh.position.set(item.x, groundY, item.z);
@@ -389,9 +528,10 @@ export class WorldRenderer {
           item.mesh.rotation.x = slopePitch;
 
           // Limb and posture kinematics
+          const isMoving = item.state === "WALK" || item.state === "FOLLOW";
           if (item.entityType === "villager" || item.entityType === "knight") {
             const limbs = item.limbs;
-            if (item.state === "WALK") {
+            if (isMoving) {
               const legAngle = Math.sin(item.walkCycle) * (item.entityType === "knight" ? 0.48 : 0.56);
               limbs.legL.rotation.x = legAngle;
               limbs.legR.rotation.x = -legAngle;
@@ -399,18 +539,26 @@ export class WorldRenderer {
               limbs.armR.rotation.x = legAngle * 0.85;
               limbs.body.position.y = limbs.baseBodyY + Math.abs(Math.sin(item.walkCycle * 2)) * 0.07;
               limbs.body.rotation.y = 0;
+            } else if (item.state === "GATHER" || item.state === "DELIVER") {
+              limbs.legL.rotation.x *= 0.85;
+              limbs.legR.rotation.x *= 0.85;
+              limbs.armL.rotation.x = -0.65 + Math.sin(elapsed * 8.0) * 0.35;
+              limbs.armR.rotation.x = -0.65 - Math.sin(elapsed * 8.0) * 0.35;
+              limbs.body.position.y = limbs.baseBodyY + Math.sin(elapsed * 8.0) * 0.04;
+              limbs.body.rotation.y = 0;
             } else {
-              // Idle posture: legs return to upright, gentle breathing & head glance
+              // Idle / Guard / Hold / Patrol pause posture: legs upright, gentle breathing & lookout
               limbs.legL.rotation.x *= 0.85;
               limbs.legR.rotation.x *= 0.85;
               limbs.armL.rotation.x *= 0.85;
               limbs.armR.rotation.x *= 0.85;
               limbs.body.position.y = limbs.baseBodyY + Math.sin(elapsed * 2.2 + item.phase) * 0.02;
-              limbs.body.rotation.y = Math.sin(elapsed * 0.85 + item.phase) * 0.24;
+              const scanAmp = item.state === "GUARD" || item.state === "HOLD" ? 0.36 : 0.24;
+              limbs.body.rotation.y = Math.sin(elapsed * 0.95 + item.phase) * scanAmp;
             }
           } else if (item.entityType === "dog") {
             const legs = item.legs;
-            if (item.state === "WALK") {
+            if (isMoving) {
               const trot = Math.sin(item.walkCycle) * 0.65;
               legs.fl.rotation.x = trot;
               legs.br.rotation.x = trot;
@@ -422,14 +570,14 @@ export class WorldRenderer {
               }
               if (item.tail) item.tail.rotation.y = Math.sin(elapsed * 16.0) * 0.42;
             } else {
-              // Sniffing idle state
+              // Sniffing / Holding idle state
               legs.fl.rotation.x *= 0.8;
               legs.fr.rotation.x *= 0.8;
               legs.bl.rotation.x *= 0.8;
               legs.br.rotation.x *= 0.8;
               if (item.head) {
-                item.head.position.y = item.baseHeadY - 0.2;
-                item.head.rotation.x = 0.42;
+                item.head.position.y = item.baseHeadY - (item.state === "SNIFF" ? 0.2 : 0.04);
+                item.head.rotation.x = item.state === "SNIFF" ? 0.42 : 0.1;
               }
               if (item.tail) item.tail.rotation.y = Math.sin(elapsed * 24.0) * 0.55;
             }
@@ -475,7 +623,16 @@ export class WorldRenderer {
 
         // --- UPGRADED SEAGULL AERODYNAMICS (FLAP & GLIDE + ROLL BANKING) ---
         if (item.kind === "bird_fly") {
-          item.flightAngle = (item.flightAngle || 0) + dt * item.speed * 0.38;
+          const obj = item.objective;
+          if (obj && obj.type !== "wander") {
+            const goal = this._getAerialOrAquaticGoal(item, dt);
+            if (goal) {
+              item.centerX += (goal.x - item.centerX) * Math.min(1, dt * 1.1);
+              item.centerZ += (goal.z - item.centerZ) * Math.min(1, dt * 1.1);
+            }
+          }
+          const birdSpd = item.speed * (obj?.speed || 1.0);
+          item.flightAngle = (item.flightAngle || 0) + dt * birdSpd * 0.38;
           item.mesh.position.x = item.centerX + Math.cos(item.flightAngle) * item.radius;
           item.mesh.position.z = item.centerZ + Math.sin(item.flightAngle) * (item.radius * 0.88);
 
@@ -512,14 +669,37 @@ export class WorldRenderer {
 
         // --- UPGRADED DOLPHIN BALLISTIC LEAP & HYDRODYNAMICS ---
         if (item.kind === "dolphin_swim") {
-          const orbitRate = item.speed * 0.42;
+          const obj = item.objective;
+          if (obj && obj.type !== "wander") {
+            const goal = this._getAerialOrAquaticGoal(item, dt);
+            if (goal) {
+              item.centerX += (goal.x - item.centerX) * Math.min(1, dt * 1.1);
+              item.centerZ += (goal.z - item.centerZ) * Math.min(1, dt * 1.1);
+            }
+          }
+          const orbitRate = item.speed * (obj?.speed || 1.0) * 0.42;
           item.orbitAngle = (item.orbitAngle || 0) + dt * orbitRate;
-          item.mesh.position.x = item.centerX + Math.cos(item.orbitAngle) * item.radiusX;
-          item.mesh.position.z = item.centerZ + Math.sin(item.orbitAngle) * item.radiusZ;
+          let dxPos = item.centerX + Math.cos(item.orbitAngle) * item.radiusX;
+          let dzPos = item.centerZ + Math.sin(item.orbitAngle) * item.radiusZ;
+
+          // Keep dolphins strictly inside deep water (never clip into island/riverbanks)
+          if (this.currentSceneData?.water?.kind === "ocean_bay") {
+            const relZ = dzPos - 18.0;
+            const dist = Math.hypot(dxPos, relZ);
+            const theta = Math.atan2(relZ, dxPos);
+            const minSeaR = organicCoastRadius(theta, 1.4) + 5.5;
+            if (dist < minSeaR) {
+              dxPos = Math.cos(theta) * minSeaR;
+              dzPos = 18.0 + Math.sin(theta) * minSeaR;
+            }
+          }
+          item.mesh.position.x = dxPos;
+          item.mesh.position.z = dzPos;
 
           const vx = -Math.sin(item.orbitAngle) * item.radiusX;
           const vz = Math.cos(item.orbitAngle) * item.radiusZ;
           item.mesh.rotation.y = Math.atan2(vx, vz);
+          const waterSurf = this._waterWaveY(dxPos, dzPos, elapsed);
 
           item.cycleTimer = (item.cycleTimer || 0) + dt;
           if (item.cycleTimer > 7.0) {
@@ -534,18 +714,18 @@ export class WorldRenderer {
             const normT = item.leapT / leapDur;
             if (normT >= 1.0) {
               item.isLeaping = false;
-              item.mesh.position.y = -0.3;
+              item.mesh.position.y = waterSurf - 0.3;
               item.mesh.rotation.x = 0;
             } else {
               // True parabolic jump trajectory (apex at 2.6m)
-              const leapH = Math.sin(normT * Math.PI) * 2.7 - 0.3;
+              const leapH = waterSurf + Math.sin(normT * Math.PI) * 2.7 - 0.3;
               item.mesh.position.y = leapH;
               // Pitch follows trajectory tangent: upward at launch, downward at dive entry
               item.mesh.rotation.x = -Math.cos(normT * Math.PI) * 0.72;
             }
           } else {
             // Underwater cruising with vertical fluke undulation
-            item.mesh.position.y = -0.32 + Math.sin(item.cycleTimer * 3.4) * 0.12;
+            item.mesh.position.y = waterSurf - 0.32 + Math.sin(item.cycleTimer * 3.4) * 0.12;
             item.mesh.rotation.x = Math.cos(item.cycleTimer * 3.4) * 0.08;
             if (item.tail) item.tail.rotation.x = Math.sin(item.cycleTimer * 7.5) * 0.32;
           }
@@ -555,9 +735,8 @@ export class WorldRenderer {
         if (item.kind === "sailboat_buoyancy") {
           const bx = item.mesh.position.x;
           const bz = item.mesh.position.z;
-          const w1 = Math.sin(bx * 0.25 + elapsed * 1.9) * 0.11;
-          const w2 = Math.cos(bz * 0.35 - elapsed * 1.5) * 0.09;
-          item.mesh.position.y = item.baseY + w1 + w2;
+          const waveY = this._waterWaveY(bx, bz, elapsed);
+          item.mesh.position.y = item.baseY + waveY;
           const slopeZ = -Math.sin(bz * 0.35 - elapsed * 1.5) * 0.35 * 0.09;
           const slopeX = Math.cos(bx * 0.25 + elapsed * 1.9) * 0.25 * 0.11;
           item.mesh.rotation.x = slopeZ * 0.85;
@@ -566,9 +745,21 @@ export class WorldRenderer {
 
         // --- UPGRADED AIRSHIP BUOYANCY DRIFT & WIND INERTIA ---
         if (item.kind === "airship_patrol") {
-          const a = elapsed * item.speed + item.phase;
-          item.mesh.position.x = Math.cos(a) * 46;
-          item.mesh.position.z = Math.sin(a) * 38;
+          const obj = item.objective;
+          if (obj && obj.type !== "wander") {
+            const goal = this._getAerialOrAquaticGoal(item, dt);
+            if (goal) {
+              item.centerX += (goal.x - item.centerX) * Math.min(1, dt * 0.8);
+              item.centerZ += (goal.z - item.centerZ) * Math.min(1, dt * 0.8);
+            }
+          }
+          const spd = item.speed * (obj?.speed || 1.0);
+          item.orbitAngle = (item.orbitAngle || 0) + dt * spd;
+          const a = item.orbitAngle + item.phase;
+          const rx = obj && obj.type !== "wander" ? 18 : 46;
+          const rz = obj && obj.type !== "wander" ? 16 : 38;
+          item.mesh.position.x = (item.centerX || 0) + Math.cos(a) * rx;
+          item.mesh.position.z = (item.centerZ || 0) + Math.sin(a) * rz;
           item.mesh.position.y = item.baseY + Math.sin(a * 2.2) * 1.4;
           item.mesh.rotation.y = -a + Math.PI / 2;
           item.mesh.rotation.z = Math.cos(elapsed * 0.5 + item.phase) * 0.035;
@@ -584,6 +775,25 @@ export class WorldRenderer {
       if (this.particles) {
         this.particles.rotation.y += dt * 0.025;
       }
+      } // end !simPaused
+
+      // Always keep selection ring anchored to selected NPC (even when paused)
+      if (this.selectionRing) {
+        const selItem = this.selectedNpcId
+          ? this.animatedItems.find((a) => a.entityId === this.selectedNpcId)
+          : null;
+        if (selItem && selItem.mesh) {
+          const px = selItem.x !== undefined ? selItem.x : selItem.mesh.position.x;
+          const pz = selItem.z !== undefined ? selItem.z : selItem.mesh.position.z;
+          const py = this._getWalkableSurfaceHeight(px, pz, this.currentSceneData) + 0.14;
+          this.selectionRing.position.set(px, py, pz);
+          const pulse = 1 + Math.sin(realElapsed * 4.5) * 0.1;
+          this.selectionRing.scale.set(pulse, pulse, 1);
+          this.selectionRing.visible = true;
+        } else {
+          this.selectionRing.visible = false;
+        }
+      }
 
       if (this.composer) {
         this.composer.render();
@@ -596,7 +806,6 @@ export class WorldRenderer {
 
   _handleKeyboardMove(dt) {
     if (!this.camera || !this.controls || this.useFallback) return;
-    const speed = 28 * dt;
     const forward = new this.THREE.Vector3();
     this.camera.getWorldDirection(forward);
     forward.y = 0;
@@ -609,10 +818,76 @@ export class WorldRenderer {
     if (this.keys.has("d") || this.keys.has("arrowright")) move.add(right);
     if (this.keys.has("a") || this.keys.has("arrowleft")) move.sub(right);
 
-    if (move.lengthSq() > 0) {
+    if (move.lengthSq() === 0) return;
+
+    if (!this.playerPhysics || !this.currentSceneData) {
+      const speed = 28 * dt;
       move.normalize().multiplyScalar(speed);
       this.camera.position.add(move);
       this.controls.target.add(move);
+      this.physicsStatus = "Free Fly";
+      return;
+    }
+
+    const oldX = this.camera.position.x;
+    const oldZ = this.camera.position.z;
+    const oldY = this.camera.position.y;
+    const oldSurface = this._getPlayerSupportSurface(oldX, oldZ, this.currentSceneData);
+
+    // Check water / surface drag & ice glide
+    let moveSpeed = 20.0;
+    if (oldSurface.inWater && !oldSurface.onStructure) {
+      if (oldSurface.isIce) moveSpeed = 24.0;
+      else moveSpeed = 11.5; // Water resistance / swim speed
+    }
+
+    move.normalize().multiplyScalar(moveSpeed * dt);
+    let candX = oldX + move.x;
+    let candZ = oldZ + move.z;
+
+    // 1. Resolve solid object collisions (buildings, trees, rocks, bridge railings, mountains, NPCs)
+    const footY = Math.max(0, oldY - 2.3);
+    const resolved = this._resolveSolidCollisions(candX, candZ, footY, 0.78, null);
+    candX = resolved.x;
+    candZ = resolved.z;
+
+    // 2. Check new surface & water hazard constraints
+    const nextSurface = this._getPlayerSupportSurface(candX, candZ, this.currentSceneData);
+    if (nextSurface.inWater && !nextSurface.onStructure && nextSurface.isLava) {
+      // Block stepping into molten lava
+      candX = oldX;
+      candZ = oldZ;
+      this.physicsStatus = "Solid · Lava Blocked";
+    } else if (!nextSurface.onStructure && nextSurface.terrainY - oldSurface.surfaceY > 1.35 && nextSurface.terrainY > 4.5) {
+      // Steep mountain cliff blocking
+      candX = oldX;
+      candZ = oldZ;
+      this.physicsStatus = "Solid · Steep Slope";
+    } else if (nextSurface.onStructure) {
+      this.physicsStatus = "Solid · Bridge / Dock";
+    } else if (nextSurface.inWater) {
+      this.physicsStatus = nextSurface.isIce ? "Solid · Frozen Ice" : "Water Buoyancy";
+    } else {
+      this.physicsStatus = "Solid · Grounded";
+    }
+
+    const appliedDx = candX - oldX;
+    const appliedDz = candZ - oldZ;
+    this.camera.position.x = candX;
+    this.camera.position.z = candZ;
+    this.controls.target.x += appliedDx;
+    this.controls.target.z += appliedDz;
+
+    // 3. Smooth vertical ground / bridge / buoyant water tracking when near ground level
+    const finalSurf = this._getPlayerSupportSurface(candX, candZ, this.currentSceneData);
+    const desiredEyeY = finalSurf.surfaceY + (finalSurf.inWater && !finalSurf.onStructure && !finalSurf.isIce ? 1.85 : 2.55);
+    if (this.physicsGrounded || oldY < finalSurf.surfaceY + 11.0) {
+      this.physicsGrounded = true;
+      const targetCamY = Math.max(desiredEyeY, oldY + (desiredEyeY - oldY) * Math.min(1, dt * 10.0));
+      const finalY = Math.abs(oldY - desiredEyeY) < 9.5 ? oldY + (desiredEyeY - oldY) * Math.min(1, dt * 9.0) : targetCamY;
+      const dy = finalY - oldY;
+      this.camera.position.y = finalY;
+      this.controls.target.y += dy;
     }
   }
 
@@ -644,12 +919,15 @@ export class WorldRenderer {
     const isOcean = this.currentSceneData?.water?.kind === "ocean_bay";
 
     if (mode === "shore") {
+      this.physicsGrounded = true;
       this.camera.position.set(-4, 5.5, 32);
       this.controls.target.set(0, 3.0, -18);
     } else if (mode === "aerial") {
+      this.physicsGrounded = false;
       this.camera.position.set(0, 58, 62);
       this.controls.target.set(0, 2.0, 0);
     } else {
+      this.physicsGrounded = true;
       if (isOcean) {
         this.camera.position.set(0, 12.5, 42);
         this.controls.target.set(0, 3.2, -12);
@@ -659,6 +937,9 @@ export class WorldRenderer {
         const la = spawn.look_at || [0, 3, 0];
         this.controls.target.set(la[0], la[1], la[2]);
       }
+    }
+    if (this.playerPhysics && this.currentSceneData) {
+      this._enforceCameraPhysics();
     }
     this.controls.update();
   }
@@ -703,6 +984,14 @@ export class WorldRenderer {
           const clampedR = rCoast - 8.0;
           wx = Math.cos(theta) * clampedR;
           wz = 18.0 + Math.sin(theta) * clampedR;
+        }
+      } else if (sceneData?.water?.enabled && sceneData.water.kind !== "none") {
+        // Keep inland NPC wander waypoints on the dry bank unless crossing a bridge
+        const wInfo = this._getWaterInfo(wx, wz, sceneData);
+        if (wInfo.inWater && (wInfo.isLava || wInfo.depth > 0.3)) {
+          const zc = this._waterCenterZ(wx, sceneData.water);
+          const hw = (sceneData.water.width || 10.5) / 2 + 4.5;
+          wz = wz >= zc ? zc + hw : zc - hw;
         }
       }
       waypoints.push({ x: wx, z: wz });
@@ -760,8 +1049,8 @@ export class WorldRenderer {
 
     if (waterOn) {
       if (["river", "canal", "lava_river", "frozen_river"].includes(wKind)) {
-        // Organic meandering river channel (not a straight ruler line)
-        const meanderZ = zc + Math.sin(x * 0.045) * 5.2 + Math.cos(x * 0.08) * 2.4;
+        // Organic meandering river channel (aligned seamlessly with bridge center at x=0)
+        const meanderZ = this._waterCenterZ(x, sceneData.water);
         const dist = Math.abs(z - meanderZ);
         if (dist < hw + 3.2) {
           const t = Math.max(0, 1 - dist / (hw + 3.2));
@@ -805,6 +1094,8 @@ export class WorldRenderer {
       this.worldGroup.remove(this.worldGroup.children[0]);
     }
     this.animatedItems = [];
+    this.colliders = [];
+    this.walkableSurfaces = [];
     this.waterUniforms = null;
     this.particles = null;
     this.clouds = null;
@@ -886,21 +1177,57 @@ export class WorldRenderer {
     for (const ent of sceneData.entities || []) {
       const isFlying = ent.type === "seagull" || ent.type === "airship";
       const isAquatic = ent.type === "dolphin" || ent.type === "sailboat";
+      const isWaterSpan = ["wooden_bridge", "stone_bridge", "bridge_metal", "wooden_dock"].includes(ent.type);
       let y = 0;
       if (isFlying) {
         y = ent.type === "airship" ? 34.0 : 20.0 + Math.random() * 6.0;
       } else if (isAquatic) {
         y = ent.type === "sailboat" ? 0.05 : -0.2;
+      } else if (isWaterSpan) {
+        y = Math.max(0.0, this._terrainHeight(ent.x || 0, ent.z || 0, sceneData));
       } else {
         y = this._terrainHeight(ent.x || 0, ent.z || 0, sceneData);
       }
       const mesh = this._buildEntityMesh(ent, sceneData);
+      mesh.userData.entityId = ent.id;
+      mesh.userData.entityType = ent.type;
+      mesh.userData.isNpc = ["villager", "knight", "dog", "seagull", "dolphin", "airship"].includes(ent.type);
       mesh.position.set(ent.x || 0, y, ent.z || 0);
       mesh.rotation.y = ent.rotation_y || 0;
       const sc = ent.scale || 1;
       mesh.scale.set(sc, sc, sc);
       this.worldGroup.add(mesh);
+      this._registerEntityPhysics(ent, y, sceneData);
+
+      if (ent.objective) {
+        this._applyObjectiveToItem(ent.id, ent.objective, false);
+      }
     }
+
+    // Ensure all NPC default/wander waypoints & spawn positions respect final solid colliders & water
+    for (const item of this.animatedItems) {
+      if (item.kind === "character_nav") {
+        const resSpawn = this._stepNpcPosition(item, item.x, item.z);
+        item.x = resSpawn.x;
+        item.z = resSpawn.z;
+        item.mesh.position.set(item.x, this._getWalkableSurfaceHeight(item.x, item.z, sceneData), item.z);
+        if (item.defaultWaypoints) {
+          item.defaultWaypoints = item.defaultWaypoints.map((wp) => {
+            const r = this._resolveSolidCollisions(wp.x, wp.z, 0, 0.75, item.entityId);
+            return { x: r.x, z: r.z };
+          });
+          if (!item.objective || item.objective.type === "wander") {
+            item.waypoints = item.defaultWaypoints.map((w) => ({ ...w }));
+          }
+        }
+      }
+    }
+
+    this.draftWaypoints = [];
+    if (this.selectedNpcId && !this.animatedItems.some((a) => a.entityId === this.selectedNpcId)) {
+      this.selectedNpcId = null;
+    }
+    this._rebuildWaypointOverlay();
 
     if (sceneData.ambient_particles && sceneData.ambient_particles !== "none") {
       this._buildParticles(sceneData.ambient_particles);
@@ -1062,8 +1389,18 @@ export class WorldRenderer {
       geo.rotateX(-Math.PI / 2);
       posZ = 0;
     } else {
-      geo = new THREE.PlaneGeometry(240, water.width || 12.5, 96, 24);
+      const riverW = (water.width || 10.5) + 4.4;
+      geo = new THREE.PlaneGeometry(240, riverW, 120, 24);
       geo.rotateX(-Math.PI / 2);
+      const wPos = geo.attributes.position;
+      const baseZc = water.z_center || 0;
+      for (let i = 0; i < wPos.count; i++) {
+        const vx = wPos.getX(i);
+        const vz = wPos.getZ(i);
+        const shiftZ = this._waterCenterZ(vx, water) - baseZc;
+        wPos.setZ(i, vz + shiftZ);
+      }
+      geo.computeVertexNormals();
     }
 
     this.waterUniforms = {
@@ -1184,13 +1521,23 @@ export class WorldRenderer {
       }
       if (Math.abs(rx) < 4.5 && !isOcean) continue;
       const ry = this._terrainHeight(rx, rz, sceneData);
-      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.6 + (i % 3) * 0.45, 0), rockMat);
+      const rad = 0.6 + (i % 3) * 0.45;
+      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rad, 0), rockMat);
       rock.position.set(rx, ry + 0.2, rz);
       rock.scale.set(1.3, 0.68, 1.1);
       rock.rotation.set(i * 0.4, i * 1.1, 0);
       rock.castShadow = true;
       rock.receiveShadow = true;
       this.worldGroup.add(rock);
+      this.colliders.push({
+        shape: "circle",
+        x: rx,
+        z: rz,
+        r: rad * 1.18,
+        minY: ry - 1.0,
+        maxY: ry + rad * 1.1,
+        kind: "rock",
+      });
     }
   }
 
@@ -1247,6 +1594,15 @@ export class WorldRenderer {
       mesh.position.set(mx, h * 0.44, mz);
       mesh.castShadow = true;
       this.worldGroup.add(mesh);
+      this.colliders.push({
+        shape: "circle",
+        x: mx,
+        z: mz,
+        r: r * 0.72,
+        minY: -5,
+        maxY: h,
+        kind: "mountain",
+      });
     }
   }
 
@@ -1391,8 +1747,8 @@ export class WorldRenderer {
       }
       for (const pz of [-5.8, 0, 5.8]) {
         for (const px of [-2.15, 2.15]) {
-          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 2.8, 8), std(0x452b16));
-          post.position.set(px, 1.35, pz);
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 4.6, 8), std(0x452b16));
+          post.position.set(px, 0.45, pz);
           post.castShadow = true;
           g.add(post);
         }
@@ -1741,9 +2097,12 @@ export class WorldRenderer {
       const waypoints = this._createWaypoints(ent.x || 0, ent.z || 0, 11.0, 4, sceneData);
       this.animatedItems.push({
         kind: "character_nav",
+        entityId: ent.id,
         entityType: "villager",
+        label: ent.label || "Villager",
         mesh: g,
         waypoints,
+        defaultWaypoints: waypoints.map((w) => ({ ...w })),
         currentWp: 0,
         x: ent.x || 0,
         z: ent.z || 0,
@@ -1755,6 +2114,9 @@ export class WorldRenderer {
         walkCycle: Math.random() * Math.PI * 2,
         phase: Math.random() * Math.PI * 2,
         limbs: { legL, legR, armL, armR, body: bodyGrp, baseBodyY: 1.1 },
+        objective: ent.objective || { type: "wander", label: "Free Roam", speed: 1.0, loop: true },
+        gatherPhase: 0,
+        patrolDir: 1,
       });
       g.add(root);
       return g;
@@ -1814,9 +2176,12 @@ export class WorldRenderer {
       const waypoints = this._createWaypoints(ent.x || 0, ent.z || 0, 13.0, 5, sceneData);
       this.animatedItems.push({
         kind: "character_nav",
+        entityId: ent.id,
         entityType: "knight",
+        label: ent.label || "Royal Guard",
         mesh: g,
         waypoints,
+        defaultWaypoints: waypoints.map((w) => ({ ...w })),
         currentWp: 0,
         x: ent.x || 0,
         z: ent.z || 0,
@@ -1828,6 +2193,9 @@ export class WorldRenderer {
         walkCycle: Math.random() * Math.PI * 2,
         phase: Math.random() * Math.PI * 2,
         limbs: { legL, legR, armL, armR, body: bodyGrp, baseBodyY: 1.15 },
+        objective: ent.objective || { type: "wander", label: "Free Roam", speed: 1.0, loop: true },
+        gatherPhase: 0,
+        patrolDir: 1,
       });
       g.add(root);
       return g;
@@ -1864,9 +2232,14 @@ export class WorldRenderer {
 
       this.animatedItems.push({
         kind: "bird_fly",
+        entityId: ent.id,
+        entityType: "seagull",
+        label: ent.label || "Seagull",
         mesh: g,
         centerX: ent.x || 0,
         centerZ: ent.z || 0,
+        defaultCenterX: ent.x || 0,
+        defaultCenterZ: ent.z || 0,
         baseY: 20.0 + Math.random() * 8.0,
         radius: 18.0 + Math.random() * 14.0,
         speed: 0.65 + Math.random() * 0.3,
@@ -1874,6 +2247,9 @@ export class WorldRenderer {
         flightAngle: Math.random() * Math.PI * 2,
         phaseTimer: Math.random() * 6.0,
         wings: { left: wingL, right: wingR },
+        objective: ent.objective || { type: "wander", label: "Free Roam", speed: 1.0, loop: true },
+        orbitWpIdx: 0,
+        orbitWpTimer: 0,
       });
       return g;
     }
@@ -1899,9 +2275,14 @@ export class WorldRenderer {
 
       this.animatedItems.push({
         kind: "dolphin_swim",
+        entityId: ent.id,
+        entityType: "dolphin",
+        label: ent.label || "Dolphin",
         mesh: g,
         centerX: ent.x || 0,
         centerZ: ent.z || -22,
+        defaultCenterX: ent.x || 0,
+        defaultCenterZ: ent.z || -22,
         radiusX: 22.0 + Math.random() * 10.0,
         radiusZ: 16.0 + Math.random() * 8.0,
         speed: 0.62,
@@ -1910,6 +2291,9 @@ export class WorldRenderer {
         isLeaping: false,
         leapT: 0,
         tail,
+        objective: ent.objective || { type: "wander", label: "Free Roam", speed: 1.0, loop: true },
+        orbitWpIdx: 0,
+        orbitWpTimer: 0,
       });
       return g;
     }
@@ -1958,9 +2342,12 @@ export class WorldRenderer {
       const waypoints = this._createWaypoints(ent.x || 0, ent.z || 0, 14.0, 6, sceneData);
       this.animatedItems.push({
         kind: "character_nav",
+        entityId: ent.id,
         entityType: "dog",
+        label: ent.label || "Pet Dog",
         mesh: g,
         waypoints,
+        defaultWaypoints: waypoints.map((w) => ({ ...w })),
         currentWp: 0,
         x: ent.x || 0,
         z: ent.z || 0,
@@ -1975,6 +2362,9 @@ export class WorldRenderer {
         head,
         baseHeadY: 0.88,
         tail,
+        objective: ent.objective || { type: "wander", label: "Free Roam", speed: 1.0, loop: true },
+        gatherPhase: 0,
+        patrolDir: 1,
       });
       return g;
     }
@@ -2009,11 +2399,22 @@ export class WorldRenderer {
 
       this.animatedItems.push({
         kind: "airship_patrol",
+        entityId: ent.id,
+        entityType: "airship",
+        label: ent.label || "Airship",
         mesh: g,
+        centerX: 0,
+        centerZ: 0,
+        defaultCenterX: 0,
+        defaultCenterZ: 0,
+        orbitAngle: 0,
         baseY: 34.0,
         speed: 0.22,
         phase: Math.random() * Math.PI * 2,
         props,
+        objective: ent.objective || { type: "wander", label: "Free Roam", speed: 1.0, loop: true },
+        orbitWpIdx: 0,
+        orbitWpTimer: 0,
       });
       return g;
     }
@@ -2136,13 +2537,724 @@ export class WorldRenderer {
 
       this.currentSceneData.entities.push(ent);
       const mesh = this._buildEntityMesh(ent, this.currentSceneData);
+      mesh.userData.entityId = ent.id;
+      mesh.userData.entityType = ent.type;
+      mesh.userData.isNpc = ["villager", "knight", "dog", "seagull", "dolphin", "airship"].includes(ent.type);
       mesh.position.set(ent.x, y, ent.z);
       mesh.rotation.y = ent.rotation_y;
       mesh.scale.set(ent.scale, ent.scale, ent.scale);
       this.worldGroup.add(mesh);
+      this._registerEntityPhysics(ent, y, this.currentSceneData);
+      if (options.objective) {
+        this._applyObjectiveToItem(ent.id, options.objective, false);
+      }
       added.push(ent);
     }
     return added;
+  }
+
+  // ------------------------------------------------------------------
+  // Solid Object & Water Physics Engine
+  // ------------------------------------------------------------------
+  _waterCenterZ(x, water) {
+    const zc = water?.z_center || 0;
+    const meanderAmp = Math.min(1.0, Math.abs(x) / 14.0);
+    return zc + meanderAmp * (Math.sin(x * 0.045) * 5.2 + Math.cos(x * 0.08) * 2.4);
+  }
+
+  _waterWaveY(x, z, time = this.simElapsed) {
+    const wKind = this.currentSceneData?.water?.kind || "none";
+    if (wKind === "frozen_river") return 0.0;
+    const w1 = Math.sin(x * 0.25 + time * 1.9) * 0.11;
+    const w2 = Math.cos(z * 0.35 - time * 1.5) * 0.09;
+    return w1 + w2;
+  }
+
+  _getWaterInfo(x, z, sceneData) {
+    const water = sceneData?.water;
+    if (!water?.enabled || !water.kind || water.kind === "none") {
+      return { inWater: false, surfaceY: -999, depth: 0, kind: "none", isLava: false, isIce: false };
+    }
+    const kind = water.kind;
+    const isLava = kind === "lava_river";
+    const isIce = kind === "frozen_river";
+    const zc = water.z_center || 0;
+    const hw = (water.width || 10.5) / 2;
+    const bedY = this._terrainHeight(x, z, sceneData);
+    const surfaceY = this._waterWaveY(x, z, this.simElapsed);
+
+    let insideChannel = false;
+    if (kind === "ocean_bay") {
+      insideChannel = bedY < 0.05;
+    } else if (["lake", "oasis_pond", "pond"].includes(kind)) {
+      insideChannel = Math.hypot(x, z - zc) < (water.width || 15) + 0.5 && bedY < 0.04;
+    } else {
+      const centerZ = this._waterCenterZ(x, water);
+      insideChannel = Math.abs(z - centerZ) < hw + 2.4 && bedY < 0.04;
+    }
+
+    const depth = insideChannel ? Math.max(0, surfaceY - bedY) : 0;
+    return {
+      inWater: insideChannel && depth > 0.03,
+      surfaceY,
+      depth,
+      kind,
+      isLava,
+      isIce,
+    };
+  }
+
+  _getWalkableSurfaceHeight(x, z, sceneData) {
+    const terrainY = this._terrainHeight(x, z, sceneData);
+    let bestY = terrainY;
+    for (const surf of this.walkableSurfaces) {
+      const dx = x - surf.x;
+      const dz = z - surf.z;
+      const c = Math.cos(-surf.rotY);
+      const s = Math.sin(-surf.rotY);
+      const lx = dx * c - dz * s;
+      const lz = dx * s + dz * c;
+      if (Math.abs(lx) <= surf.halfW && Math.abs(lz) <= surf.halfL) {
+        let deckY = surf.baseY + surf.heightOffset;
+        if (surf.archCoeff) {
+          const step = lz / 1.12;
+          deckY = surf.baseY + surf.heightOffset - step * step * surf.archCoeff;
+        }
+        if (deckY > bestY) {
+          bestY = deckY;
+        }
+      }
+    }
+    return bestY;
+  }
+
+  _getPlayerSupportSurface(x, z, sceneData) {
+    const terrainY = this._terrainHeight(x, z, sceneData);
+    let onStructure = false;
+    let structY = terrainY;
+    for (const surf of this.walkableSurfaces) {
+      const dx = x - surf.x;
+      const dz = z - surf.z;
+      const c = Math.cos(-surf.rotY);
+      const s = Math.sin(-surf.rotY);
+      const lx = dx * c - dz * s;
+      const lz = dx * s + dz * c;
+      if (Math.abs(lx) <= surf.halfW && Math.abs(lz) <= surf.halfL) {
+        let deckY = surf.baseY + surf.heightOffset;
+        if (surf.archCoeff) {
+          const step = lz / 1.12;
+          deckY = surf.baseY + surf.heightOffset - step * step * surf.archCoeff;
+        }
+        if (deckY >= structY - 0.1) {
+          structY = deckY;
+          onStructure = true;
+        }
+      }
+    }
+
+    if (onStructure) {
+      return {
+        surfaceY: structY,
+        terrainY,
+        onStructure: true,
+        inWater: false,
+        depth: 0,
+        isLava: false,
+        isIce: false,
+      };
+    }
+
+    const w = this._getWaterInfo(x, z, sceneData);
+    if (w.inWater && (w.depth >= 0.32 || w.isIce)) {
+      return {
+        surfaceY: Math.max(terrainY, w.surfaceY),
+        terrainY,
+        onStructure: false,
+        inWater: true,
+        depth: w.depth,
+        isLava: w.isLava,
+        isIce: w.isIce,
+      };
+    }
+
+    return {
+      surfaceY: terrainY,
+      terrainY,
+      onStructure: false,
+      inWater: w.inWater,
+      depth: w.depth,
+      isLava: w.isLava,
+      isIce: w.isIce,
+    };
+  }
+
+  _registerEntityPhysics(ent, baseY, sceneData) {
+    const t = ent.type;
+    const x = ent.x || 0;
+    const z = ent.z || 0;
+    const rotY = ent.rotation_y || 0;
+    const sc = ent.scale || 1;
+    const isCoastal = sceneData?.biome === "coastal_harbor";
+
+    if (t === "wooden_bridge" || t === "stone_bridge" || t === "bridge_metal") {
+      this.walkableSurfaces.push({
+        x,
+        z,
+        rotY,
+        baseY,
+        halfW: 2.2 * sc,
+        halfL: 7.3 * sc,
+        heightOffset: 1.84 * sc,
+        archCoeff: 0.025 * sc,
+      });
+      // Solid side railings so player & NPCs cross on the deck without walking through railings
+      const c = Math.cos(rotY);
+      const s = Math.sin(rotY);
+      for (const side of [-2.25 * sc, 2.25 * sc]) {
+        this.colliders.push({
+          shape: "box",
+          x: x + side * c,
+          z: z - side * s,
+          rotY,
+          halfW: 0.32 * sc,
+          halfL: 7.1 * sc,
+          minY: baseY,
+          maxY: baseY + 2.8 * sc,
+          kind: "bridge_rail",
+        });
+      }
+      return;
+    }
+
+    if (t === "wooden_dock") {
+      this.walkableSurfaces.push({
+        x,
+        z,
+        rotY,
+        baseY,
+        halfW: 1.95 * sc,
+        halfL: 5.3 * sc,
+        heightOffset: 1.15 * sc,
+        archCoeff: 0,
+      });
+      return;
+    }
+
+    if (t === "stone_house" || t === "cottage" || t === "wooden_cabin") {
+      const hw = (t === "cottage" && isCoastal ? 2.85 : 2.85) * sc;
+      const hl = (t === "cottage" && isCoastal ? 2.75 : 2.45) * sc;
+      this.colliders.push({
+        shape: "box",
+        x,
+        z,
+        rotY,
+        halfW: hw,
+        halfL: hl,
+        minY: baseY,
+        maxY: baseY + 6.8 * sc,
+        kind: "building",
+      });
+      return;
+    }
+
+    if (t === "neon_skyscraper") {
+      this.colliders.push({
+        shape: "box",
+        x,
+        z,
+        rotY,
+        halfW: 3.35 * sc,
+        halfL: 3.35 * sc,
+        minY: baseY,
+        maxY: baseY + 26.0 * sc,
+        kind: "building",
+      });
+      return;
+    }
+
+    if (t === "pyramid") {
+      this.colliders.push({
+        shape: "box",
+        x,
+        z,
+        rotY: rotY + Math.PI / 4,
+        halfW: 7.2 * sc,
+        halfL: 7.2 * sc,
+        minY: baseY,
+        maxY: baseY + 14.0 * sc,
+        kind: "landmark",
+      });
+      return;
+    }
+
+    if (t === "market_stall" || t === "cyber_stall") {
+      this.colliders.push({
+        shape: "box",
+        x,
+        z,
+        rotY,
+        halfW: 1.65 * sc,
+        halfL: 1.3 * sc,
+        minY: baseY,
+        maxY: baseY + 3.4 * sc,
+        kind: "prop",
+      });
+      return;
+    }
+
+    if (t === "ancient_ruin") {
+      const c = Math.cos(rotY);
+      const s = Math.sin(rotY);
+      for (const px of [-1.9 * sc, 1.9 * sc]) {
+        this.colliders.push({
+          shape: "circle",
+          x: x + px * c,
+          z: z - px * s,
+          r: 0.65 * sc,
+          minY: baseY,
+          maxY: baseY + 5.2 * sc,
+          kind: "ruin_pillar",
+        });
+      }
+      return;
+    }
+
+    const circleRadii = {
+      castle_tower: [2.85, 16.5],
+      obsidian_tower: [2.85, 16.5],
+      lighthouse: [2.85, 16.5],
+      windmill: [2.6, 12.5],
+      obelisk: [1.1, 9.0],
+      oak_tree: [0.68, 6.5],
+      willow_tree: [0.68, 6.5],
+      pine_tree: [0.85, 7.5],
+      palm_tree: [0.6, 7.0],
+      glowing_crystal: [1.2, 4.4],
+      giant_mushroom: [0.8, 4.2],
+      campfire: [1.15, 1.8],
+      lantern: [0.42, 3.3],
+      street_lamp: [0.45, 5.2],
+      holo_billboard: [0.48, 7.5],
+      sailboat: [2.6, 5.5],
+    };
+
+    if (circleRadii[t]) {
+      const [r, h] = circleRadii[t];
+      this.colliders.push({
+        shape: "circle",
+        x,
+        z,
+        r: r * sc,
+        minY: baseY,
+        maxY: baseY + h * sc,
+        kind: t,
+      });
+    }
+  }
+
+  _resolveSolidCollisions(x, z, footY, actorRadius = 0.65, selfEntityId = null) {
+    let rx = x;
+    let rz = z;
+    let hitAny = false;
+
+    for (let pass = 0; pass < 2; pass++) {
+      for (const col of this.colliders) {
+        if (footY > col.maxY + 0.15) continue;
+        if (col.shape === "circle") {
+          const dx = rx - col.x;
+          const dz = rz - col.z;
+          const minDist = col.r + actorRadius;
+          const distSq = dx * dx + dz * dz;
+          if (distSq < minDist * minDist) {
+            hitAny = true;
+            const dist = Math.sqrt(distSq);
+            if (dist > 0.0001) {
+              const push = minDist - dist;
+              rx += (dx / dist) * push;
+              rz += (dz / dist) * push;
+            } else {
+              rx += minDist;
+            }
+          }
+        } else if (col.shape === "box") {
+          const dx = rx - col.x;
+          const dz = rz - col.z;
+          const cos = Math.cos(-col.rotY);
+          const sin = Math.sin(-col.rotY);
+          const lx = dx * cos - dz * sin;
+          const lz = dx * sin + dz * cos;
+
+          const clampedX = Math.max(-col.halfW, Math.min(col.halfW, lx));
+          const clampedZ = Math.max(-col.halfL, Math.min(col.halfL, lz));
+          const diffX = lx - clampedX;
+          const diffZ = lz - clampedZ;
+          const distSq = diffX * diffX + diffZ * diffZ;
+
+          if (distSq < actorRadius * actorRadius) {
+            hitAny = true;
+            let pushLx = 0;
+            let pushLz = 0;
+            if (distSq > 0.00001) {
+              const dist = Math.sqrt(distSq);
+              const overlap = actorRadius - dist;
+              pushLx = (diffX / dist) * overlap;
+              pushLz = (diffZ / dist) * overlap;
+            } else {
+              // Inside box core -> push out along nearest face
+              const penX = col.halfW + actorRadius - Math.abs(lx);
+              const penZ = col.halfL + actorRadius - Math.abs(lz);
+              if (penX < penZ) {
+                pushLx = (lx >= 0 ? 1 : -1) * penX;
+              } else {
+                pushLz = (lz >= 0 ? 1 : -1) * penZ;
+              }
+            }
+            const cosW = Math.cos(col.rotY);
+            const sinW = Math.sin(col.rotY);
+            rx += pushLx * cosW - pushLz * sinW;
+            rz += pushLx * sinW + pushLz * cosW;
+          }
+        }
+      }
+
+      // Soft NPC-to-NPC solid personal space (prevent phasing through NPCs)
+      for (const other of this.animatedItems) {
+        if (!other.entityId || other.entityId === selfEntityId) continue;
+        if (other.kind !== "character_nav") continue;
+        const dx = rx - other.x;
+        const dz = rz - other.z;
+        const minSep = actorRadius + 0.48;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minSep * minSep && distSq > 0.0001) {
+          const dist = Math.sqrt(distSq);
+          const push = (minSep - dist) * 0.55;
+          rx += (dx / dist) * push;
+          rz += (dz / dist) * push;
+          hitAny = true;
+        }
+      }
+    }
+
+    // Clamp inside outer playable world perimeter
+    const maxBound = 92.0;
+    const rad = Math.hypot(rx, rz);
+    if (rad > maxBound) {
+      rx = (rx / rad) * maxBound;
+      rz = (rz / rad) * maxBound;
+      hitAny = true;
+    }
+
+    return { x: rx, z: rz, hit: hitAny };
+  }
+
+  _stepNpcPosition(item, candX, candZ) {
+    const curY = this._getWalkableSurfaceHeight(item.x, item.z, this.currentSceneData);
+    const resolved = this._resolveSolidCollisions(candX, candZ, curY, 0.54, item.entityId);
+    let nx = resolved.x;
+    let nz = resolved.z;
+    let blocked = resolved.hit;
+
+    const supp = this._getPlayerSupportSurface(nx, nz, this.currentSceneData);
+    if (!supp.onStructure && supp.inWater && (supp.isLava || supp.depth > 0.35)) {
+      // Keep land NPCs out of deep water & lava unless walking across a bridge/dock
+      const curSupp = this._getPlayerSupportSurface(item.x, item.z, this.currentSceneData);
+      if (!curSupp.inWater || curSupp.onStructure) {
+        nx = item.x;
+        nz = item.z;
+        blocked = true;
+      }
+    }
+    return { x: nx, z: nz, blocked };
+  }
+
+  _enforceCameraPhysics() {
+    if (!this.camera || !this.controls || !this.currentSceneData) return;
+    const cx = this.camera.position.x;
+    const cz = this.camera.position.z;
+    const cy = this.camera.position.y;
+
+    // 1. Prevent camera from clipping inside solid buildings/trees/rocks/mountains
+    const resolved = this._resolveSolidCollisions(cx, cz, Math.max(0, cy - 0.5), 0.72, null);
+    if (resolved.x !== cx || resolved.z !== cz) {
+      const dx = resolved.x - cx;
+      const dz = resolved.z - cz;
+      this.camera.position.x = resolved.x;
+      this.camera.position.z = resolved.z;
+      this.controls.target.x += dx;
+      this.controls.target.z += dz;
+    }
+
+    // 2. Prevent camera from clipping underground or underwater
+    const surf = this._getPlayerSupportSurface(this.camera.position.x, this.camera.position.z, this.currentSceneData);
+    const minCamY = surf.surfaceY + 0.95;
+    if (this.camera.position.y < minCamY) {
+      const lift = minCamY - this.camera.position.y;
+      this.camera.position.y = minCamY;
+      this.controls.target.y += lift * 0.4;
+    }
+  }
+
+  togglePlayerPhysics() {
+    this.playerPhysics = !this.playerPhysics;
+    this.physicsStatus = this.playerPhysics ? "Solid · Grounded" : "Free Fly";
+    return this.playerPhysics;
+  }
+
+  // ------------------------------------------------------------------
+  // Sandbox NPC Objective Engine & 3D Overlay Helpers
+  // ------------------------------------------------------------------
+  _resolveEntityLivePos(entityId) {
+    if (!entityId) return null;
+    const live = this.animatedItems.find((a) => a.entityId === entityId);
+    if (live) {
+      if (live.x !== undefined && live.z !== undefined) {
+        return { x: live.x, z: live.z, heading: live.heading || 0 };
+      }
+      if (live.mesh) {
+        return { x: live.mesh.position.x, z: live.mesh.position.z, heading: live.mesh.rotation.y || 0 };
+      }
+    }
+    const staticEnt = (this.currentSceneData?.entities || []).find((e) => e.id === entityId);
+    if (staticEnt) {
+      return { x: staticEnt.x || 0, z: staticEnt.z || 0, heading: staticEnt.rotation_y || 0 };
+    }
+    return null;
+  }
+
+  _buildGuardWaypoints(cx, cz, radius = 5.5) {
+    const pts = [];
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const rawX = cx + Math.cos(a) * radius;
+      const rawZ = cz + Math.sin(a) * radius;
+      const resolved = this._resolveSolidCollisions(rawX, rawZ, 0, 0.7, null);
+      const supp = this._getPlayerSupportSurface(resolved.x, resolved.z, this.currentSceneData);
+      if (supp.onStructure || !supp.inWater || (!supp.isLava && supp.depth <= 0.35)) {
+        pts.push({
+          x: Math.round(resolved.x * 100) / 100,
+          z: Math.round(resolved.z * 100) / 100,
+        });
+      }
+    }
+    return pts.length > 0 ? pts : [{ x: cx, z: cz }];
+  }
+
+  _getAerialOrAquaticGoal(item, dt) {
+    const obj = item.objective;
+    if (!obj || obj.type === "wander") return null;
+    if ((obj.type === "guard_asset" || obj.type === "follow_npc") && obj.target_id) {
+      return this._resolveEntityLivePos(obj.target_id);
+    }
+    if (obj.type === "go_to" && obj.waypoints && obj.waypoints.length > 0) {
+      return obj.waypoints[0];
+    }
+    if (obj.type === "patrol_route" && obj.waypoints && obj.waypoints.length > 0) {
+      const idx = item.orbitWpIdx || 0;
+      const wp = obj.waypoints[idx % obj.waypoints.length];
+      item.orbitWpTimer = (item.orbitWpTimer || 0) + dt;
+      if (item.orbitWpTimer > 5.5 || Math.hypot(wp.x - item.centerX, wp.z - item.centerZ) < 2.5) {
+        item.orbitWpTimer = 0;
+        item.orbitWpIdx = (idx + 1) % obj.waypoints.length;
+      }
+      return wp;
+    }
+    return null;
+  }
+
+  _applyObjectiveToItem(entityId, objective, refreshOverlay = true) {
+    const item = this.animatedItems.find((a) => a.entityId === entityId);
+    const ent = (this.currentSceneData?.entities || []).find((e) => e.id === entityId);
+    const cleanObj = objective ? JSON.parse(JSON.stringify(objective)) : { type: "wander", label: "Free Roam", speed: 1.0, loop: true };
+    if (ent) {
+      ent.objective = cleanObj;
+    }
+    if (!item) return false;
+
+    item.objective = cleanObj;
+    item.gatherPhase = 0;
+    item.patrolDir = 1;
+    item.currentWp = 0;
+    item.stateTimer = 0;
+
+    if (item.kind === "character_nav") {
+      item.state = "WALK";
+      if (cleanObj.type === "wander") {
+        item.waypoints = (item.defaultWaypoints || []).map((w) => ({ ...w }));
+        if (item.waypoints.length === 0) {
+          item.waypoints = this._createWaypoints(item.x, item.z, 11.0, 4, this.currentSceneData);
+        }
+      } else if (cleanObj.type === "guard_asset" && cleanObj.target_id) {
+        const pos = this._resolveEntityLivePos(cleanObj.target_id);
+        item.waypoints = pos ? this._buildGuardWaypoints(pos.x, pos.z, 5.5) : [...(item.defaultWaypoints || [])];
+      } else if ((cleanObj.type === "patrol_route" || cleanObj.type === "go_to") && cleanObj.waypoints?.length) {
+        item.waypoints = cleanObj.waypoints.map((w) => ({ x: w.x, z: w.z }));
+      } else if (cleanObj.type === "gather_resource") {
+        const src = this._resolveEntityLivePos(cleanObj.target_id);
+        const dst = this._resolveEntityLivePos(cleanObj.secondary_id || cleanObj.target_id);
+        item.waypoints = [src, dst].filter(Boolean).map((p) => ({ x: p.x, z: p.z }));
+      }
+    } else if (item.kind === "bird_fly" || item.kind === "dolphin_swim" || item.kind === "airship_patrol") {
+      item.orbitWpIdx = 0;
+      item.orbitWpTimer = 0;
+      if (cleanObj.type === "wander") {
+        item.centerX = item.defaultCenterX ?? 0;
+        item.centerZ = item.defaultCenterZ ?? 0;
+      }
+    }
+
+    if (refreshOverlay) {
+      this._rebuildWaypointOverlay();
+    }
+    return true;
+  }
+
+  setEntityObjective(entityId, objective) {
+    return this._applyObjectiveToItem(entityId, objective, true);
+  }
+
+  getNpcStates() {
+    return this.animatedItems
+      .filter((a) => a.entityId && ["villager", "knight", "dog", "seagull", "dolphin", "airship"].includes(a.entityType))
+      .map((a) => ({
+        id: a.entityId,
+        type: a.entityType,
+        label: a.label || a.entityType,
+        x: Math.round((a.x !== undefined ? a.x : a.mesh?.position.x || 0) * 10) / 10,
+        z: Math.round((a.z !== undefined ? a.z : a.mesh?.position.z || 0) * 10) / 10,
+        state: a.state || (a.kind === "bird_fly" ? "FLY" : a.kind === "dolphin_swim" ? "SWIM" : "CRUISE"),
+        objective: a.objective || { type: "wander", label: "Free Roam", speed: 1.0, loop: true },
+      }));
+  }
+
+  getEntityAtPoint(clientX, clientY) {
+    if (!this.renderer || !this.camera || this.useFallback) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const mouse = new this.THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    const raycaster = new this.THREE.Raycaster();
+    raycaster.setFromCamera(mouse, this.camera);
+    const intersects = raycaster.intersectObjects(this.worldGroup.children, true);
+    for (const hit of intersects) {
+      let cur = hit.object;
+      while (cur && cur !== this.worldGroup) {
+        if (cur.userData && cur.userData.entityId) {
+          return {
+            entityId: cur.userData.entityId,
+            entityType: cur.userData.entityType,
+            isNpc: Boolean(cur.userData.isNpc),
+          };
+        }
+        cur = cur.parent;
+      }
+    }
+    return null;
+  }
+
+  setSelectedNpc(entityId) {
+    this.selectedNpcId = entityId || null;
+    this._rebuildWaypointOverlay();
+  }
+
+  setDraftWaypoints(waypoints) {
+    this.draftWaypoints = Array.isArray(waypoints) ? waypoints.map((w) => ({ x: w.x, z: w.z })) : [];
+    this._rebuildWaypointOverlay();
+  }
+
+  setShowPaths(show) {
+    this.showPaths = Boolean(show);
+    if (this.waypointOverlayGroup) {
+      this.waypointOverlayGroup.visible = this.showPaths;
+    }
+    return this.showPaths;
+  }
+
+  toggleSimPause() {
+    this.simPaused = !this.simPaused;
+    return this.simPaused;
+  }
+
+  _rebuildWaypointOverlay() {
+    if (!this.waypointOverlayGroup || !this.THREE) return;
+    const THREE = this.THREE;
+    while (this.waypointOverlayGroup.children.length > 0) {
+      this.waypointOverlayGroup.remove(this.waypointOverlayGroup.children[0]);
+    }
+    this.waypointOverlayGroup.visible = this.showPaths;
+
+    let points = [];
+    let color = 0x38bdf8;
+    let loopLine = false;
+
+    if (this.draftWaypoints.length > 0) {
+      points = this.draftWaypoints;
+      color = 0x22d3ee;
+      loopLine = points.length >= 3;
+    } else if (this.selectedNpcId) {
+      const selItem = this.animatedItems.find((a) => a.entityId === this.selectedNpcId);
+      const obj = selItem?.objective;
+      if (obj && obj.type !== "wander") {
+        if (obj.type === "follow_npc" && obj.target_id) {
+          const leader = this._resolveEntityLivePos(obj.target_id);
+          if (leader && selItem) {
+            points = [
+              { x: selItem.x ?? selItem.mesh.position.x, z: selItem.z ?? selItem.mesh.position.z },
+              { x: leader.x, z: leader.z },
+            ];
+            color = 0xc084fc;
+          }
+        } else if (obj.type === "gather_resource") {
+          const src = this._resolveEntityLivePos(obj.target_id);
+          const dst = this._resolveEntityLivePos(obj.secondary_id || obj.target_id);
+          points = [src, dst].filter(Boolean);
+          color = 0x38bdf8;
+        } else if (obj.type === "guard_asset") {
+          points = selItem.waypoints || [];
+          color = 0xf59e0b;
+          loopLine = true;
+        } else if (obj.waypoints && obj.waypoints.length > 0) {
+          points = obj.waypoints;
+          color = obj.type === "go_to" ? 0x22c55e : 0x38bdf8;
+          loopLine = obj.type === "patrol_route" && obj.loop !== false && points.length >= 3;
+        }
+      }
+    }
+
+    if (!points || points.length === 0) return;
+
+    const linePts = [];
+    const pinMat = new THREE.MeshBasicMaterial({ color });
+    const ringMat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.75 });
+
+    points.forEach((pt, idx) => {
+      const y = this._terrainHeight(pt.x, pt.z, this.currentSceneData);
+      const pinH = 2.4;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, pinH, 8), pinMat);
+      pole.position.set(pt.x, y + pinH * 0.5, pt.z);
+      this.waypointOverlayGroup.add(pole);
+
+      const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.36 + (idx === 0 ? 0.1 : 0), 0), pinMat);
+      beacon.position.set(pt.x, y + pinH + 0.35, pt.z);
+      this.waypointOverlayGroup.add(beacon);
+
+      const disc = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.64, 20), ringMat);
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.set(pt.x, y + 0.12, pt.z);
+      this.waypointOverlayGroup.add(disc);
+
+      linePts.push(new THREE.Vector3(pt.x, y + 0.35, pt.z));
+    });
+
+    if (linePts.length >= 2) {
+      if (loopLine) {
+        linePts.push(linePts[0].clone());
+      }
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(linePts);
+      const lineMat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 });
+      const line = new THREE.Line(lineGeo, lineMat);
+      this.waypointOverlayGroup.add(line);
+    }
   }
 
   _drawFallback() {

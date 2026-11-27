@@ -140,6 +140,39 @@ class TestRAGAndCompiler(unittest.TestCase):
         self.assertIn("dog", ref_types)
         self.assertIn("airship", ref_types)
 
+    def test_npc_objective_compiler_modes(self) -> None:
+        res = self.compiler.compile_world(
+            "A medieval village with stone houses, oak trees, a wooden bridge over a river, 2 villagers, a knight, and a dog.",
+            mode="v2_cot_rag",
+            provider="deterministic",
+        )
+        scene = res.scene
+        knight = next(e for e in scene["entities"] if e["type"] == "knight")
+        dog = next(e for e in scene["entities"] if e["type"] == "dog")
+        villager = next(e for e in scene["entities"] if e["type"] == "villager")
+
+        guard_obj = self.compiler.compile_npc_objective(scene, knight["id"], "Guard the wooden bridge")
+        self.assertEqual(guard_obj["type"], "guard_asset")
+        self.assertTrue(guard_obj.get("target_id"))
+
+        follow_obj = self.compiler.compile_npc_objective(scene, dog["id"], "Follow the villager quickly")
+        self.assertEqual(follow_obj["type"], "follow_npc")
+        self.assertEqual(follow_obj["speed"], 1.6)
+
+        gather_obj = self.compiler.compile_npc_objective(
+            scene, villager["id"], "Gather from oak tree and deliver to stone house"
+        )
+        self.assertEqual(gather_obj["type"], "gather_resource")
+        self.assertTrue(gather_obj.get("target_id"))
+        self.assertTrue(gather_obj.get("secondary_id"))
+
+        patrol_obj = self.compiler.compile_npc_objective(scene, knight["id"], "Patrol to 10, 5 and -10, 12")
+        self.assertEqual(patrol_obj["type"], "patrol_route")
+        self.assertEqual(len(patrol_obj["waypoints"]), 2)
+
+        roam_obj = self.compiler.compile_npc_objective(scene, knight["id"], "Reset to free roam")
+        self.assertEqual(roam_obj["type"], "wander")
+
     def test_benchmark_runs_cleanly(self) -> None:
         summary = run_benchmark(provider="deterministic")
         strats = summary["strategies"]
@@ -184,6 +217,35 @@ class TestHTTPHandlers(unittest.TestCase):
         status, ref_payload = h_ref.response_json()
         self.assertEqual(status, 200)
         self.assertIn("campfire", {e["type"] for e in ref_payload["scene"]["entities"]})
+
+        h_npc_gen = _DummyHandler(
+            "POST",
+            "/api/generate",
+            {
+                "prompt": "A medieval village with a castle tower, a villager, and a knight.",
+                "mode": "v2_cot_rag",
+                "provider": "deterministic",
+            },
+        )
+        h_npc_gen.do_POST()
+        status, npc_scene_payload = h_npc_gen.response_json()
+        self.assertEqual(status, 200)
+        knight_ent = next(e for e in npc_scene_payload["scene"]["entities"] if e["type"] == "knight")
+
+        h_obj = _DummyHandler(
+            "POST",
+            "/api/npc-objective",
+            {
+                "scene": npc_scene_payload["scene"],
+                "npc_id": knight_ent["id"],
+                "objective_prompt": "Guard the castle tower",
+            },
+        )
+        h_obj.do_POST()
+        status, obj_payload = h_obj.response_json()
+        self.assertEqual(status, 200)
+        self.assertEqual(obj_payload["npc_id"], knight_ent["id"])
+        self.assertEqual(obj_payload["objective"]["type"], "guard_asset")
 
 
 if __name__ == "__main__":

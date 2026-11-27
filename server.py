@@ -107,6 +107,21 @@ class WorldRequestHandler(BaseHTTPRequestHandler):
             result = COMPILER.refine_world(scene, refinement, provider=provider)
             return self._send_json(result.to_dict())
 
+        if path == "/api/npc-objective":
+            scene = body.get("scene")
+            npc_id = str(body.get("npc_id", "")).strip()
+            objective_prompt = str(body.get("objective_prompt", "")).strip()
+            if not isinstance(scene, dict) or not npc_id or not objective_prompt:
+                return self._send_json(
+                    {"error": "Fields 'scene' (object), 'npc_id' (string), and 'objective_prompt' (string) are required."},
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+            try:
+                objective = COMPILER.compile_npc_objective(scene, npc_id, objective_prompt)
+            except ValueError as exc:
+                return self._send_json({"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+            return self._send_json({"npc_id": npc_id, "objective": objective})
+
         return self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
     def _read_json_body(self) -> dict[str, Any]:

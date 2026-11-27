@@ -852,3 +852,190 @@ class GenerativeWorldCompiler:
             "fidelity_score": score,
             "checks": checks,
         }
+
+    def compile_npc_objective(
+        self,
+        scene: dict[str, Any],
+        npc_id: str,
+        objective_prompt: str,
+    ) -> dict[str, Any]:
+        """Compile a natural-language sandbox instruction into a structured NPC objective."""
+        q = objective_prompt.strip().lower()
+        entities = scene.get("entities", [])
+        npc = next((e for e in entities if e.get("id") == npc_id), None)
+        if npc is None:
+            raise ValueError(f"NPC '{npc_id}' was not found in the current scene.")
+
+        speed = 1.0
+        if any(w in q for w in ["fast", "quick", "quickly", "sprint", "run", "hurry"]):
+            speed = 1.6
+        elif any(w in q for w in ["slow", "slowly", "calm", "leisurely", "gentle"]):
+            speed = 0.7
+
+        if any(w in q for w in ["roam", "wander", "free", "reset", "clear objective", "default"]):
+            return {
+                "type": "wander",
+                "label": "Free Roam",
+                "speed": speed,
+                "loop": True,
+                "waypoints": [],
+                "source_prompt": objective_prompt.strip(),
+            }
+
+        npc_types = {"villager", "knight", "dog", "seagull", "dolphin", "airship"}
+        other_npcs = [e for e in entities if e.get("id") != npc_id and e.get("type") in npc_types]
+        structures = [e for e in entities if e.get("id") != npc_id and e.get("type") not in npc_types]
+        all_targets = [e for e in entities if e.get("id") != npc_id]
+
+        def find_mentioned_entities(pool: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            matches: list[tuple[int, dict[str, Any]]] = []
+            for ent in pool:
+                etype = str(ent.get("type", "")).lower()
+                label = str(ent.get("label", "")).lower()
+                asset = self.kb.asset_by_id.get(etype, {})
+                terms = [label, etype.replace("_", " ")] + [a.lower() for a in asset.get("aliases", [])]
+                best_pos = -1
+                for term in sorted(set(t for t in terms if t), key=len, reverse=True):
+                    m = re.search(rf"\b{re.escape(term)}s?\b", q)
+                    if m:
+                        best_pos = m.start()
+                        break
+                if best_pos >= 0:
+                    matches.append((best_pos, ent))
+            matches.sort(key=lambda item: item[0])
+            seen: set[str] = set()
+            ordered: list[dict[str, Any]] = []
+            for _, ent in matches:
+                eid = str(ent.get("id", ""))
+                if eid not in seen:
+                    seen.add(eid)
+                    ordered.append(ent)
+            return ordered
+
+        coord_pairs = re.findall(r"(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)", q)
+        waypoints = [
+            {
+                "x": round(max(-60.0, min(60.0, float(cx))), 2),
+                "z": round(max(-60.0, min(60.0, float(cz))), 2),
+            }
+            for cx, cz in coord_pairs
+        ]
+
+        # 1. Follow / Escort another NPC
+        if any(w in q for w in ["follow", "escort", "chase", "trail", "accompany"]):
+            npc_hits = find_mentioned_entities(other_npcs)
+            leader = npc_hits[0] if npc_hits else (other_npcs[0] if other_npcs else None)
+            if leader is not None:
+                return {
+                    "type": "follow_npc",
+                    "label": f"Follow {leader.get('label', leader.get('type'))}",
+                    "target_id": leader.get("id"),
+                    "speed": speed,
+                    "loop": True,
+                    "waypoints": [],
+                    "source_prompt": objective_prompt.strip(),
+                }
+
+        # 2. Gather & Deliver loop between two entities
+        if any(w in q for w in ["gather", "collect", "deliver", "haul", "harvest", "shuttle", "carry"]):
+            hits = find_mentioned_entities(all_targets)
+            src = hits[0] if len(hits) >= 1 else (structures[0] if structures else None)
+            dst = hits[1] if len(hits) >= 2 else (structures[1] if len(structures) >= 2 else src)
+            if src is not None and dst is not None:
+                return {
+                    "type": "gather_resource",
+                    "label": f"Gather: {src.get('label', src.get('type'))} -> {dst.get('label', dst.get('type'))}",
+                    "target_id": src.get("id"),
+                    "secondary_id": dst.get("id"),
+                    "speed": speed,
+                    "loop": True,
+                    "waypoints": [
+                        {"x": src.get("x", 0), "z": src.get("z", 0)},
+                        {"x": dst.get("x", 0), "z": dst.get("z", 0)},
+                    ],
+                    "source_prompt": objective_prompt.strip(),
+                }
+
+        # 3. Guard / Orbit a landmark or entity
+        if any(w in q for w in ["guard", "protect", "defend", "watch", "orbit", "circle"]):
+            hits = find_mentioned_entities(all_targets)
+            target = hits[0] if hits else (structures[0] if structures else None)
+            if target is not None:
+                return {
+                    "type": "guard_asset",
+                    "label": f"Guard {target.get('label', target.get('type'))}",
+                    "target_id": target.get("id"),
+                    "speed": speed,
+                    "loop": True,
+                    "waypoints": [],
+                    "source_prompt": objective_prompt.strip(),
+                }
+
+        # 4. Patrol route across coordinates or multiple landmarks
+        if "patrol" in q or len(waypoints) >= 2:
+            if len(waypoints) >= 2:
+                return {
+                    "type": "patrol_route",
+                    "label": f"Patrol ({len(waypoints)} pts)",
+                    "speed": speed,
+                    "loop": True,
+                    "waypoints": waypoints,
+                    "source_prompt": objective_prompt.strip(),
+                }
+            hits = find_mentioned_entities(all_targets)
+            if len(hits) >= 2:
+                pts = [{"x": e.get("x", 0), "z": e.get("z", 0)} for e in hits[:5]]
+                return {
+                    "type": "patrol_route",
+                    "label": f"Patrol ({len(pts)} landmarks)",
+                    "speed": speed,
+                    "loop": True,
+                    "waypoints": pts,
+                    "source_prompt": objective_prompt.strip(),
+                }
+            if len(hits) == 1:
+                target = hits[0]
+                return {
+                    "type": "guard_asset",
+                    "label": f"Patrol {target.get('label', target.get('type'))}",
+                    "target_id": target.get("id"),
+                    "speed": speed,
+                    "loop": True,
+                    "waypoints": [],
+                    "source_prompt": objective_prompt.strip(),
+                }
+
+        # 5. Go to coordinate or landmark
+        if waypoints:
+            wp = waypoints[0]
+            return {
+                "type": "go_to",
+                "label": f"Go to ({wp['x']}, {wp['z']})",
+                "speed": speed,
+                "loop": False,
+                "waypoints": [wp],
+                "source_prompt": objective_prompt.strip(),
+            }
+
+        hits = find_mentioned_entities(all_targets)
+        if hits:
+            target = hits[0]
+            return {
+                "type": "go_to",
+                "label": f"Visit {target.get('label', target.get('type'))}",
+                "target_id": target.get("id"),
+                "speed": speed,
+                "loop": False,
+                "waypoints": [{"x": target.get("x", 0), "z": target.get("z", 0)}],
+                "source_prompt": objective_prompt.strip(),
+            }
+
+        # Fallback: default wander
+        return {
+            "type": "wander",
+            "label": "Free Roam",
+            "speed": speed,
+            "loop": True,
+            "waypoints": [],
+            "source_prompt": objective_prompt.strip(),
+        }

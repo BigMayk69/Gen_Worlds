@@ -114,6 +114,103 @@
 
       <section class="card">
         <div class="card-header">
+          <h2>4. NPC Objective Builder</h2>
+          <span class="tag">Sandbox AI</span>
+        </div>
+        <p class="muted" style="font-size: 11px;">Select an NPC (or click one in 3D) and assign patrol, guard, follow, or gather goals.</p>
+
+        <div class="control-group">
+          <label class="field-label" for="npc-select">Target NPC</label>
+          <select id="npc-select">
+            <option value="">No NPCs in scene yet — spawn one above</option>
+          </select>
+        </div>
+
+        <div class="control-group">
+          <label class="field-label" for="npc-objective-prompt">Quick AI Objective Command</label>
+          <div class="inline-action-row">
+            <input id="npc-objective-prompt" type="text" placeholder="e.g., Guard stone bridge / Follow Villager #1" />
+            <button id="btn-parse-objective" class="btn btn-secondary btn-compact" type="button">Run</button>
+          </div>
+        </div>
+
+        <div class="controls-row">
+          <div class="control-group">
+            <label class="field-label" for="npc-objective-type">Objective Behavior</label>
+            <select id="npc-objective-type">
+              <option value="wander">🚶 Free Roam (Wander)</option>
+              <option value="patrol_route">🚩 Patrol Custom Waypoints</option>
+              <option value="guard_asset">🛡️ Guard / Orbit Structure</option>
+              <option value="follow_npc">🤝 Follow / Escort Another NPC</option>
+              <option value="gather_resource">📦 Gather &amp; Deliver Loop</option>
+              <option value="go_to">🎯 Go To Location &amp; Hold</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="obj-group-target" class="control-group hidden">
+          <label class="field-label" for="npc-target-entity">Target Structure / Resource</label>
+          <select id="npc-target-entity"></select>
+        </div>
+
+        <div id="obj-group-secondary" class="control-group hidden">
+          <label class="field-label" for="npc-secondary-entity">Drop-off / Destination</label>
+          <select id="npc-secondary-entity"></select>
+        </div>
+
+        <div id="obj-group-follow" class="control-group hidden">
+          <label class="field-label" for="npc-follow-target">Leader NPC to Follow</label>
+          <select id="npc-follow-target"></select>
+        </div>
+
+        <div id="obj-group-waypoints" class="control-group hidden">
+          <div class="inline-action-row">
+            <button id="btn-pick-waypoints" class="btn btn-secondary btn-full" type="button" style="font-size: 11px;">
+              🎯 Pick Waypoints on 3D Ground: Off
+            </button>
+            <button id="btn-clear-waypoints" class="btn btn-secondary btn-compact" type="button">Clear</button>
+          </div>
+          <div id="npc-waypoint-list" class="waypoint-chips"></div>
+        </div>
+
+        <div class="two-col-row">
+          <div class="control-group">
+            <label class="field-label" for="npc-speed-select">Move Speed</label>
+            <select id="npc-speed-select">
+              <option value="0.7">Slow (0.7x)</option>
+              <option value="1.0" selected>Normal (1.0x)</option>
+              <option value="1.6">Fast (1.6x)</option>
+            </select>
+          </div>
+          <label class="checkbox-pill" for="npc-loop-check">
+            <input id="npc-loop-check" type="checkbox" checked />
+            <span>Loop Route</span>
+          </label>
+        </div>
+
+        <div class="two-col-row">
+          <button id="btn-apply-objective" class="btn btn-primary" type="button" style="font-size: 12px;">
+            Apply Objective
+          </button>
+          <button id="btn-reset-objective" class="btn btn-secondary" type="button" style="font-size: 12px;">
+            Reset Roam
+          </button>
+        </div>
+        <button id="btn-apply-all-type" class="btn btn-secondary btn-full" type="button" style="font-size: 11px;">
+          Apply Objective to All Same-Type NPCs
+        </button>
+
+        <div class="roster-block">
+          <div class="roster-header">
+            <span class="field-label">Live Sandbox NPCs</span>
+            <span id="npc-roster-count" class="tag">0 Active</span>
+          </div>
+          <ul id="npc-roster-list" class="npc-roster-list"></ul>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
           <h2>Quick World Presets</h2>
           <span class="tag">Click to Load</span>
         </div>
@@ -133,6 +230,9 @@
           <span id="world-meta">Ready · Click Generate or drag to explore</span>
         </div>
         <div class="hud-controls">
+          <button id="btn-toggle-physics" class="hud-btn" type="button">Physics: Solid</button>
+          <button id="btn-toggle-paths" class="hud-btn" type="button">Paths: On</button>
+          <button id="btn-toggle-sim" class="hud-btn" type="button">Pause Sim</button>
           <button id="btn-view-shore" class="hud-btn" type="button">Shoreline</button>
           <button id="btn-view-aerial" class="hud-btn" type="button">Aerial</button>
           <button id="btn-reset-cam" class="hud-btn" type="button">Reset</button>
